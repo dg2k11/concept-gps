@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import os
 import time
 
@@ -20,6 +18,7 @@ from cs221_engine import (
 )
 from graph_builder import DEFAULT_GEMINI_MODEL, extract_concept_graph, load_demo_graph
 from ingest import ingest_pasted_text, ingest_pdf_bytes, ingest_url
+from study_store import load_all_responses, responses_to_csv, save_response
 from viz import render_concept_dag_html
 
 st.set_page_config(page_title="ConceptGPS", page_icon="🧭", layout="wide")
@@ -29,27 +28,33 @@ def _init_state() -> None:
     defaults = {
         "extraction": None,
         "source_text": "",
+        "source_type": "demo",
         "cycles_broken": 0,
         "self_ratings": {},
         "quiz_answers": {},
         "last_feedback": None,
         "session_start": None,
         "gaps_caught": 0,
+        "submitted_id": None,
     }
     for key, val in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = val
 
 
-def _reset_map(extraction, source_text: str, cycles_broken: int = 0) -> None:
+def _reset_map(
+    extraction, source_text: str, cycles_broken: int = 0, source_type: str = "demo"
+) -> None:
     st.session_state.extraction = extraction
     st.session_state.source_text = source_text
+    st.session_state.source_type = source_type
     st.session_state.cycles_broken = cycles_broken
     st.session_state.self_ratings = {n.id: "Shaky" for n in extraction.nodes}
     st.session_state.quiz_answers = {}
     st.session_state.last_feedback = None
     st.session_state.session_start = time.time()
     st.session_state.gaps_caught = 0
+    st.session_state.submitted_id = None
 
 
 def _friendly_error(exc: Exception) -> str:
@@ -108,14 +113,14 @@ with st.sidebar:
     if input_mode == "Sample Demo (No Key)":
         if st.button("Load Sample Reading", type="primary", use_container_width=True):
             ext, text = load_demo_graph()
-            _reset_map(ext, text, cycles_broken=0)
+            _reset_map(ext, text, cycles_broken=0, source_type="demo")
             st.rerun()
 
     elif input_mode == "Upload PDF":
         uploaded = st.file_uploader("Upload a PDF (up to 25 pages)", type=["pdf"])
         if st.button("Build Concept Map", type="primary", use_container_width=True):
             if not api_key:
-                st.error("Enter a Gemini API key above, or try Sample Demo.")
+                st.error("Enter a Gemini API key in Advanced settings above, or try Sample Demo.")
             elif not uploaded:
                 st.error("Upload a PDF file first.")
             else:
@@ -123,7 +128,7 @@ with st.sidebar:
                     try:
                         doc = ingest_pdf_bytes(uploaded.read(), uploaded.name)
                         ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
-                        _reset_map(ext, doc.full_text, cycles)
+                        _reset_map(ext, doc.full_text, cycles, source_type="pdf")
                         if doc.truncated:
                             st.info("Long PDF was trimmed to the first 9,000 words for fast analysis.")
                         st.rerun()
@@ -134,7 +139,7 @@ with st.sidebar:
         url = st.text_input("Public article or essay URL", placeholder="https://...")
         if st.button("Build Concept Map", type="primary", use_container_width=True):
             if not api_key:
-                st.error("Enter a Gemini API key above, or try Sample Demo.")
+                st.error("Enter a Gemini API key in Advanced settings above, or try Sample Demo.")
             elif not url.strip():
                 st.error("Paste a URL first.")
             else:
@@ -142,7 +147,7 @@ with st.sidebar:
                     try:
                         doc = ingest_url(url)
                         ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
-                        _reset_map(ext, doc.full_text, cycles)
+                        _reset_map(ext, doc.full_text, cycles, source_type="url")
                         st.rerun()
                     except Exception as exc:
                         st.error(_friendly_error(exc))
@@ -152,13 +157,13 @@ with st.sidebar:
         pasted = st.text_area("Paste chapter or article text", height=160)
         if st.button("Build Concept Map", type="primary", use_container_width=True):
             if not api_key:
-                st.error("Enter a Gemini API key above, or try Sample Demo.")
+                st.error("Enter a Gemini API key in Advanced settings above, or try Sample Demo.")
             else:
                 with st.spinner("Building verified prerequisite DAG..."):
                     try:
                         doc = ingest_pasted_text(pasted, pasted_title)
                         ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
-                        _reset_map(ext, doc.full_text, cycles)
+                        _reset_map(ext, doc.full_text, cycles, source_type="text")
                         st.rerun()
                     except Exception as exc:
                         st.error(_friendly_error(exc))
@@ -219,7 +224,7 @@ components.html(dag_html, height=445, scrolling=False)
 
 # Three actionable tabs below the map
 tab_path, tab_calibrate, tab_study = st.tabs(
-    ["1. Guided Reading Path", "2. Quick Calibration (Bayesian Quiz)", "3. Study Metrics & Export"]
+    ["1. Guided Reading Path", "2. Quick Calibration (Bayesian Quiz)", "3. Share Feedback (1 min)"]
 )
 
 with tab_path:
@@ -317,41 +322,138 @@ with tab_calibrate:
                 st.rerun()
 
 with tab_study:
-    st.markdown("#### User-Study Session Logger (for CS221 Evaluation)")
-    st.caption("Export anonymized summary numbers for your report—no uploaded document text is exported.")
-    participant_id = st.text_input("Participant ID (anonymized)", value="P1")
+    st.markdown("#### Quick Study Feedback (No Login Required)")
+    st.write(
+        "Thank you for trying ConceptGPS for this Stanford CS221 class project! "
+        "Submitting below saves your anonymized session metrics and comments directly to the researcher—no uploaded document text or personal details are saved."
+    )
+
     elapsed_sec = int(time.time() - (st.session_state.session_start or time.time()))
     mastered_count = sum(1 for p in marginals.values() if p >= MASTERY_THRESHOLD)
 
-    row = {
-        "participant_id": participant_id,
-        "doc_title": ext.doc_title,
-        "goal_mode": goal_mode,
-        "budget_minutes": budget_minutes,
-        "n_concepts": len(ext.nodes),
-        "n_prereq_edges": len(ext.edges),
-        "cycles_broken": st.session_state.cycles_broken,
-        "quotes_verified": verified_count,
-        "quiz_answered": len(st.session_state.quiz_answers),
-        "quiz_correct": sum(1 for v in st.session_state.quiz_answers.values() if v),
-        "overconfident_gaps_caught": st.session_state.gaps_caught,
-        "mastered_after_calibration": mastered_count,
-        "path_steps": len(plan.ordered_ids),
-        "path_minutes": plan.total_minutes,
-        "path_expected_gain": plan.expected_gain,
-        "linear_baseline_gain": plan.linear_baseline_gain,
-        "greedy_prereq_violations": plan.greedy_no_prereq_violations,
-        "elapsed_seconds": elapsed_sec,
-    }
-    st.json(row)
+    with st.form("study_feedback_form"):
+        consent_ok = st.checkbox(
+            "Voluntary consent: I agree to share my anonymized interaction metrics and feedback for a Stanford CS221 class project. I can stop anytime.",
+            value=False,
+        )
+        c1, c2 = st.columns(2)
+        with c1:
+            participant_id = st.text_input(
+                "Anonymous nickname or initials (e.g. Friend-A)",
+                placeholder="Friend-A",
+            )
+            baseline_usual_min = st.number_input(
+                "How many minutes would this reading usually take you (skimming / notes / ChatGPT)?",
+                min_value=1,
+                max_value=180,
+                value=15,
+                step=1,
+            )
+            found_prereq_gap = st.radio(
+                "Did the map or quiz highlight a prerequisite or concept gap you might have skipped?",
+                ["Yes", "No", "Not sure"],
+                horizontal=True,
+            )
+        with c2:
+            helpfulness = st.slider("How useful was the optimal reading path? (1 = low, 5 = very useful)", 1, 5, 4)
+            clarity = st.slider("How easy was the concept map to follow? (1 = confusing, 5 = very clear)", 1, 5, 4)
+            would_use_again = st.radio(
+                "Would you use ConceptGPS on a real book chapter or long article?",
+                ["Yes", "Maybe", "No"],
+                horizontal=True,
+            )
 
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=list(row.keys()))
-    writer.writeheader()
-    writer.writerow(row)
-    st.download_button(
-        "Download Session Summary CSV",
-        data=buf.getvalue(),
-        file_name=f"conceptgps_{participant_id}.csv",
-        mime="text/csv",
-    )
+        what_worked = st.text_area(
+            "What worked best or felt genuinely helpful?",
+            placeholder="e.g., Hovering to see exact quotes, or realizing I needed concept A before B...",
+            height=80,
+        )
+        what_improve = st.text_area(
+            "What felt confusing, slow, or worth improving?",
+            placeholder="e.g., Too many sliders, or wanted a shorter path...",
+            height=80,
+        )
+        submitted = st.form_submit_button("Submit Feedback", type="primary", use_container_width=True)
+
+    if submitted:
+        if not consent_ok:
+            st.error("Please check the voluntary consent box above before submitting.")
+        else:
+            nick = participant_id.strip() or "Anonymous"
+            row = {
+                "participant_id": nick,
+                "consent_given": True,
+                "doc_title": ext.doc_title,
+                "source_type": st.session_state.source_type,
+                "goal_mode": goal_mode,
+                "budget_minutes": budget_minutes,
+                "n_concepts": len(ext.nodes),
+                "n_prereq_edges": len(ext.edges),
+                "quotes_verified": verified_count,
+                "quiz_answered": len(st.session_state.quiz_answers),
+                "quiz_correct": sum(1 for v in st.session_state.quiz_answers.values() if v),
+                "overconfident_gaps_caught": st.session_state.gaps_caught,
+                "mastered_after_calibration": mastered_count,
+                "path_steps": len(plan.ordered_ids),
+                "path_minutes": plan.total_minutes,
+                "path_expected_gain": plan.expected_gain,
+                "linear_baseline_gain": plan.linear_baseline_gain,
+                "greedy_prereq_violations": plan.greedy_no_prereq_violations,
+                "elapsed_seconds": elapsed_sec,
+                "baseline_usual_minutes": int(baseline_usual_min),
+                "found_prereq_gap": found_prereq_gap,
+                "helpfulness_rating": int(helpfulness),
+                "clarity_rating": int(clarity),
+                "would_use_again": would_use_again,
+                "what_worked_well": what_worked.strip(),
+                "what_to_improve": what_improve.strip(),
+            }
+            try:
+                secrets_obj = st.secrets
+            except Exception:
+                secrets_obj = None
+            row_id, sinks = save_response(row, st_secrets=secrets_obj)
+            st.session_state.submitted_id = row_id
+            backup_note = " (synced to cloud backup)" if sinks.get("github_gist") or sinks.get("webhook") else ""
+            st.success(f"Thank you, {nick}! Your anonymized response (#{row_id}) was saved{backup_note}.")
+
+    st.divider()
+    with st.expander("Researcher Dashboard (View & Export All Submitted Responses)", expanded=False):
+        expected_code = os.environ.get("ADMIN_CODE", "").strip()
+        if not expected_code:
+            try:
+                expected_code = str(st.secrets.get("ADMIN_CODE", "")).strip()
+            except Exception:
+                expected_code = ""
+        expected_code = expected_code or "cs221"
+
+        entered_code = st.text_input("Researcher passcode", type="password", key="admin_passcode")
+        if entered_code == expected_code:
+            try:
+                secrets_obj = st.secrets
+            except Exception:
+                secrets_obj = None
+            all_rows = load_all_responses(st_secrets=secrets_obj, include_remote=True)
+            if not all_rows:
+                st.info("No participant submissions yet. Share your public app link and check back here.")
+            else:
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("Participants", len(all_rows))
+                avg_help = sum(float(r.get("helpfulness_rating") or 0) for r in all_rows) / len(all_rows)
+                k2.metric("Avg Usefulness", f"{avg_help:.1f} / 5")
+                avg_base = sum(float(r.get("baseline_usual_minutes") or 0) for r in all_rows) / len(all_rows)
+                avg_app = sum(float(r.get("elapsed_seconds") or 0) for r in all_rows) / (60.0 * len(all_rows))
+                k3.metric("Usual vs. App Time", f"{avg_base:.1f}m -> {avg_app:.1f}m")
+                gaps_yes = sum(1 for r in all_rows if r.get("found_prereq_gap") == "Yes")
+                k4.metric("Reported Prereq Gap", f"{gaps_yes} / {len(all_rows)}")
+
+                st.dataframe(all_rows, use_container_width=True)
+                st.download_button(
+                    "Download All Responses CSV",
+                    data=responses_to_csv(all_rows),
+                    file_name="conceptgps_all_study_responses.csv",
+                    mime="text/csv",
+                    type="primary",
+                )
+        elif entered_code:
+            st.error("Incorrect passcode.")

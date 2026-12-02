@@ -55,9 +55,9 @@ def brute_force_oracle(extraction, marginals, weights, budget):
 
 def main() -> None:
     root = Path(__file__).parent
-    for fname in ("models.py", "ingest.py", "graph_builder.py", "cs221_engine.py", "viz.py", "app.py"):
+    for fname in ("models.py", "ingest.py", "graph_builder.py", "cs221_engine.py", "viz.py", "study_store.py", "app.py"):
         py_compile.compile(str(root / fname), doraise=True)
-    print("[PASS] All 6 Python files compile cleanly.")
+    print("[PASS] All 7 Python files compile cleanly.")
 
     # 1. Demo graph & quote grounding
     ext, text = load_demo_graph()
@@ -165,6 +165,35 @@ def main() -> None:
     html_out = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids)
     assert "<svg " in html_out and "#1</text>" in html_out
     print(f"[PASS] Self-contained SVG DAG rendered ({len(html_out)} chars), demo path={plan_demo.ordered_ids}.")
+
+    # 8. Persistent study store round-trip in isolated temp SQLite file
+    import tempfile
+    import study_store
+
+    orig_db = study_store.DB_PATH
+    with tempfile.TemporaryDirectory() as tmpdir:
+        study_store.DB_PATH = Path(tmpdir) / "test_study.db"
+        rid, sinks = study_store.save_response(
+            {
+                "participant_id": "TestUser-1",
+                "consent_given": True,
+                "doc_title": ext.doc_title,
+                "source_type": "demo",
+                "baseline_usual_minutes": 18,
+                "found_prereq_gap": "Yes",
+                "helpfulness_rating": 5,
+                "clarity_rating": 4,
+                "what_worked_well": "Prerequisite chain was super clear.",
+            },
+            st_secrets=None,
+        )
+        assert rid == 1 and sinks["sqlite"] is True
+        loaded = study_store.load_all_responses(include_remote=False)
+        assert len(loaded) == 1 and loaded[0]["participant_id"] == "TestUser-1"
+        csv_text = study_store.responses_to_csv(loaded)
+        assert "TestUser-1" in csv_text and "Prerequisite chain" in csv_text
+    study_store.DB_PATH = orig_db
+    print("[PASS] Study storage SQLite save/load/CSV export verified cleanly.")
 
 
 if __name__ == "__main__":
