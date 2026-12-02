@@ -114,7 +114,7 @@ with st.sidebar:
     )
 
     if input_mode == "Upload PDF":
-        uploaded = st.file_uploader("Upload a PDF (up to 25 pages)", type=["pdf"])
+        uploaded = st.file_uploader("Upload a PDF (up to 400 pages / 50 MB)", type=["pdf"])
         if st.button("Build Concept Map", type="primary", use_container_width=True):
             if not api_key:
                 st.error(
@@ -124,13 +124,13 @@ with st.sidebar:
             elif not uploaded:
                 st.error("Upload a PDF file first.")
             else:
-                with st.spinner("Reading PDF and building verified concept map (~6s)..."):
+                with st.spinner("Reading PDF and building verified concept map (~6-15s)..."):
                     try:
                         doc = ingest_pdf_bytes(uploaded.read(), uploaded.name)
                         ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
                         _reset_map(ext, doc.full_text, cycles, source_type="pdf")
                         if doc.truncated:
-                            st.info("Long PDF was trimmed to the first 9,000 words for fast analysis.")
+                            st.info("Very long PDF was trimmed to the first 120,000 words (~400 pages).")
                         st.rerun()
                     except Exception as exc:
                         st.error(_friendly_error(exc))
@@ -354,12 +354,19 @@ with tab_study:
                 "Anonymous nickname or initials (e.g. Friend-A)",
                 placeholder="Friend-A",
             )
-            baseline_usual_min = st.number_input(
-                "How many minutes would this reading usually take you (skimming / notes / ChatGPT)?",
-                min_value=1,
-                max_value=180,
-                value=15,
-                step=1,
+            t_col1, t_col2 = st.columns([1.3, 1])
+            with t_col1:
+                baseline_usual_val = st.number_input(
+                    "How long would this reading usually take you?",
+                    min_value=0.5,
+                    max_value=500.0,
+                    value=15.0,
+                    step=0.5,
+                )
+            with t_col2:
+                baseline_unit = st.selectbox("Unit", ["Minutes", "Hours"], index=0)
+            baseline_usual_min = int(
+                round(baseline_usual_val * (60.0 if baseline_unit == "Hours" else 1.0))
             )
             found_prereq_gap = st.radio(
                 "Did the map or quiz highlight a prerequisite or concept gap you might have skipped?",
@@ -455,7 +462,8 @@ with tab_study:
                 k2.metric("Avg Usefulness", f"{avg_help:.1f} / 5")
                 avg_base = sum(float(r.get("baseline_usual_minutes") or 0) for r in all_rows) / len(all_rows)
                 avg_app = sum(float(r.get("elapsed_seconds") or 0) for r in all_rows) / (60.0 * len(all_rows))
-                k3.metric("Usual vs. App Time", f"{avg_base:.1f}m -> {avg_app:.1f}m")
+                base_str = f"{avg_base / 60:.1f}h" if avg_base >= 60 else f"{avg_base:.0f}m"
+                k3.metric("Usual vs. App Time", f"{base_str} -> {avg_app:.1f}m")
                 gaps_yes = sum(1 for r in all_rows if r.get("found_prereq_gap") == "Yes")
                 k4.metric("Reported Prereq Gap", f"{gaps_yes} / {len(all_rows)}")
 

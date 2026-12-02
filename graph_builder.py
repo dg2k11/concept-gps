@@ -58,7 +58,8 @@ def verify_source_quotes(
         q_set = set(q_tokens)
         win = max(len(q_tokens) + 6, 12)
         best_recall = 0.0
-        step = max(1, win // 4)
+        # Fast sliding-window recall check (scales smoothly even on 120k-word full books)
+        step = max(4, len(q_tokens) // 2)
         for start in range(0, max(1, len(source_tokens) - win + 1), step):
             chunk = set(source_tokens[start : start + win])
             recall = len(q_set & chunk) / max(len(q_set), 1)

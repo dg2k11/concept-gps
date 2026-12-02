@@ -1,6 +1,6 @@
 [server]
 headless = true
-maxUploadSize = 25
+maxUploadSize = 50
 
 [browser]
 gatherUsageStats = false

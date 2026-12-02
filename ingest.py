@@ -13,8 +13,8 @@ try:
 except ImportError:  # pragma: no cover
     fitz = None
 
-MAX_WORDS = 9000
-MAX_PDF_PAGES = 25
+MAX_WORDS = 120000
+MAX_PDF_PAGES = 400
 
 
 @dataclass
