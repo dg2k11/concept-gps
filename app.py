@@ -57,13 +57,36 @@ def _reset_map(
     st.session_state.submitted_id = None
 
 
+def _resolve_api_key() -> str:
+    """Loads the server-side Gemini API key from environment variables or Streamlit Secrets."""
+    candidate_names = ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY", "google_api_key", "API_KEY")
+    for name in candidate_names:
+        val = os.environ.get(name, "").strip()
+        if val:
+            return val
+    try:
+        for name in candidate_names:
+            if name in st.secrets:
+                val = str(st.secrets[name]).strip()
+                if val:
+                    return val
+        for section in st.secrets.values():
+            if hasattr(section, "get"):
+                for name in candidate_names:
+                    val = str(section.get(name, "")).strip()
+                    if val:
+                        return val
+    except Exception:
+        pass
+    return ""
+
+
 def _friendly_error(exc: Exception) -> str:
     msg = str(exc)
     if "API_KEY_INVALID" in msg or "API key not valid" in msg:
         return (
-            "Your GEMINI_API_KEY was rejected by the Gemini API (expired or deleted project). "
-            "Generate a fresh key at https://aistudio.google.com/apikey and paste it in the sidebar "
-            "or update `export GEMINI_API_KEY=...` in `~/.bashrc`."
+            "The server's Gemini API key was rejected (expired or invalid). "
+            "App owner: update `GEMINI_API_KEY` in Streamlit Cloud → Settings → Secrets."
         )
     return f"Could not build map: {msg}"
 
@@ -77,54 +100,31 @@ st.caption(
 )
 
 # ---------------------------------------------------------------------------
-# Sidebar: API Key, Document Input, Goal, Budget, and Study Logger
+# Sidebar: Document Input, Goal, and Reading Time Budget (Zero User API Keys)
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.header("1. Load a Reading")
-    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not env_key:
-        try:
-            env_key = st.secrets.get("GEMINI_API_KEY", "").strip()
-        except Exception:
-            env_key = ""
+    api_key = _resolve_api_key()
+    model_name = DEFAULT_GEMINI_MODEL
 
     input_mode = st.radio(
-        "Source type", ["Sample Demo (No Key)", "Upload PDF", "Web Page URL", "Paste Text"]
+        "Choose input",
+        ["Upload PDF", "Web Page URL", "Paste Text", "Sample Reading"],
+        index=0,
     )
 
-    with st.expander("Advanced: Model & API Key", expanded=(not bool(env_key))):
-        if env_key:
-            st.caption("Server Gemini API key active (optional override below).")
-        override_key = st.text_input(
-            "Gemini API Key override" if env_key else "Gemini API Key (needed for PDF/URL/Text)",
-            value="",
-            type="password",
-            help="Used only in this session to extract the concept graph.",
-        )
-        model_name = st.selectbox(
-            "Extraction model",
-            ["gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-3.8-flash"],
-            index=0,
-            help="gemini-2.5-flash and gemini-3.1-flash-lite extract maps in ~6-8s; gemini-3.8-flash uses deeper reasoning.",
-        )
-
-    api_key = override_key.strip() or env_key
-
-    if input_mode == "Sample Demo (No Key)":
-        if st.button("Load Sample Reading", type="primary", use_container_width=True):
-            ext, text = load_demo_graph()
-            _reset_map(ext, text, cycles_broken=0, source_type="demo")
-            st.rerun()
-
-    elif input_mode == "Upload PDF":
+    if input_mode == "Upload PDF":
         uploaded = st.file_uploader("Upload a PDF (up to 25 pages)", type=["pdf"])
         if st.button("Build Concept Map", type="primary", use_container_width=True):
             if not api_key:
-                st.error("Enter a Gemini API key in Advanced settings above, or try Sample Demo.")
+                st.error(
+                    "Server API key is not configured yet. App owner: open Manage app → Settings → Secrets "
+                    'and save `GEMINI_API_KEY = "..."`.'
+                )
             elif not uploaded:
                 st.error("Upload a PDF file first.")
             else:
-                with st.spinner("Extracting text and building verified prerequisite DAG..."):
+                with st.spinner("Reading PDF and building verified concept map (~6s)..."):
                     try:
                         doc = ingest_pdf_bytes(uploaded.read(), uploaded.name)
                         ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
@@ -139,11 +139,14 @@ with st.sidebar:
         url = st.text_input("Public article or essay URL", placeholder="https://...")
         if st.button("Build Concept Map", type="primary", use_container_width=True):
             if not api_key:
-                st.error("Enter a Gemini API key in Advanced settings above, or try Sample Demo.")
+                st.error(
+                    "Server API key is not configured yet. App owner: open Manage app → Settings → Secrets "
+                    'and save `GEMINI_API_KEY = "..."`.'
+                )
             elif not url.strip():
                 st.error("Paste a URL first.")
             else:
-                with st.spinner("Fetching article and building verified prerequisite DAG..."):
+                with st.spinner("Fetching article and building verified concept map (~6s)..."):
                     try:
                         doc = ingest_url(url)
                         ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
@@ -152,14 +155,17 @@ with st.sidebar:
                     except Exception as exc:
                         st.error(_friendly_error(exc))
 
-    else:
+    elif input_mode == "Paste Text":
         pasted_title = st.text_input("Title (optional)", value="My Reading")
         pasted = st.text_area("Paste chapter or article text", height=160)
         if st.button("Build Concept Map", type="primary", use_container_width=True):
             if not api_key:
-                st.error("Enter a Gemini API key in Advanced settings above, or try Sample Demo.")
+                st.error(
+                    "Server API key is not configured yet. App owner: open Manage app → Settings → Secrets "
+                    'and save `GEMINI_API_KEY = "..."`.'
+                )
             else:
-                with st.spinner("Building verified prerequisite DAG..."):
+                with st.spinner("Building verified concept map (~6s)..."):
                     try:
                         doc = ingest_pasted_text(pasted, pasted_title)
                         ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
@@ -167,6 +173,12 @@ with st.sidebar:
                         st.rerun()
                     except Exception as exc:
                         st.error(_friendly_error(exc))
+
+    else:
+        if st.button("Load Sample Reading", type="primary", use_container_width=True):
+            ext, text = load_demo_graph()
+            _reset_map(ext, text, cycles_broken=0, source_type="demo")
+            st.rerun()
 
     st.divider()
     st.header("2. Reading Goal & Budget")
