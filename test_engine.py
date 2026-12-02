@@ -1,0 +1,171 @@
+"""Comprehensive unit & oracle verification for ConceptGPS core modules."""
+
+from __future__ import annotations
+
+import json
+import py_compile
+import random
+import re
+from pathlib import Path
+
+import networkx as nx
+
+from cs221_engine import (
+    MASTERY_THRESHOLD,
+    build_nx_dag,
+    compute_exact_marginals,
+    goal_weights,
+    plan_reading_path,
+    rank_diagnostic_questions,
+)
+from graph_builder import (
+    SAMPLE_ARTICLE_TEXT,
+    enforce_dag,
+    load_demo_graph,
+    verify_source_quotes,
+)
+from models import ConceptGraphExtraction, ConceptNode, DiagnosticQuestion, PrereqEdge
+from viz import render_concept_dag_html
+
+
+def brute_force_oracle(extraction, marginals, weights, budget):
+    g = build_nx_dag(extraction)
+    topo = list(nx.topological_sort(g))
+    unmastered = [nid for nid in topo if marginals.get(nid, 0.5) < MASTERY_THRESHOLD]
+    cands = unmastered if unmastered else topo
+    cand_set = set(cands)
+    node_map = {n.id: n for n in extraction.nodes}
+    ancs = {nid: nx.ancestors(g, nid) & cand_set for nid in cands}
+
+    best = 0.0
+    n = len(cands)
+    for mask in range(1 << n):
+        chosen = {cands[i] for i in range(n) if (mask >> i) & 1}
+        # Check prerequisite closure
+        if any(not ancs[nid].issubset(chosen) for nid in chosen):
+            continue
+        t = sum(node_map[nid].read_minutes for nid in chosen)
+        if t > budget:
+            continue
+        val = sum(weights[nid] * (1.0 - marginals[nid]) for nid in chosen)
+        if val > best:
+            best = val
+    return round(best, 3)
+
+
+def main() -> None:
+    root = Path(__file__).parent
+    for fname in ("models.py", "ingest.py", "graph_builder.py", "cs221_engine.py", "viz.py", "app.py"):
+        py_compile.compile(str(root / fname), doraise=True)
+    print("[PASS] All 6 Python files compile cleanly.")
+
+    # 1. Demo graph & quote grounding
+    ext, text = load_demo_graph()
+    assert len(ext.nodes) == 8
+    assert all(n.quote_verified for n in ext.nodes), "Demo quotes should all verify"
+    print("[PASS] Demo graph loaded with 8/8 verified verbatim source quotes.")
+
+    # 2. Hallucinated quote rejection
+    fake_ext = ext.model_copy(deep=True)
+    fake_ext.nodes[0].source_quote = "Quantum elephants spontaneously leap over every budgeting spreadsheet."
+    fake_ext = verify_source_quotes(fake_ext, text)
+    assert not fake_ext.nodes[0].quote_verified
+    print("[PASS] Hallucinated quote rejected deterministically.")
+
+    # 3. Cycle breaking
+    cyc_ext = ext.model_copy(deep=True)
+    cyc_ext.edges.append(
+        PrereqEdge(
+            source="calibrated_execution",
+            target="inside_vs_outside_view",
+            reason="Artificial test cycle",
+            confidence=0.20,
+        )
+    )
+    fixed, removed = enforce_dag(cyc_ext)
+    assert removed == 1
+    assert nx.is_directed_acyclic_graph(build_nx_dag(fixed))
+    print("[PASS] Cycle breaker removed weakest back-edge and restored DAG.")
+
+    # 4. Exact Bayesian forward + backward diagnostic propagation
+    ratings_low = {n.id: "Shaky" for n in ext.nodes}
+    ratings_low["inside_vs_outside_view"] = "New to me"
+    ratings_high = {n.id: "Shaky" for n in ext.nodes}
+    ratings_high["inside_vs_outside_view"] = "Know it"
+
+    m_low = compute_exact_marginals(ext, ratings_low, {})
+    m_high = compute_exact_marginals(ext, ratings_high, {})
+    assert m_low["base_rate_neglect"] < m_high["base_rate_neglect"] - 0.15
+    assert m_low["planning_fallacy"] < m_high["planning_fallacy"] - 0.02
+    # Also verify all-"Know it" turns the full chain green (>= 0.75)
+    m_all_known = compute_exact_marginals(ext, {n.id: "Know it" for n in ext.nodes}, {})
+    assert all(p >= MASTERY_THRESHOLD for p in m_all_known.values()), f"Expected all green, got {m_all_known}"
+    print(
+        f"[PASS] Forward Noisy-AND propagation verified "
+        f"(base_rate_neglect: {m_low['base_rate_neglect']:.3f} vs {m_high['base_rate_neglect']:.3f}; "
+        f"min all-known belief: {min(m_all_known.values()):.3f})."
+    )
+
+    m_base = compute_exact_marginals(ext, {n.id: "Shaky" for n in ext.nodes}, {})
+    m_fail_pf = compute_exact_marginals(ext, {n.id: "Shaky" for n in ext.nodes}, {"q2": False})
+    m_pass_pf = compute_exact_marginals(ext, {n.id: "Shaky" for n in ext.nodes}, {"q2": True})
+    assert m_fail_pf["planning_fallacy"] < m_base["planning_fallacy"]
+    assert m_fail_pf["base_rate_neglect"] < m_base["base_rate_neglect"]
+    assert m_pass_pf["base_rate_neglect"] > m_base["base_rate_neglect"]
+    print(
+        f"[PASS] Backward Bayesian diagnostic propagation verified "
+        f"(parent belief after failing vs passing child: "
+        f"{m_fail_pf['base_rate_neglect']:.3f} < {m_base['base_rate_neglect']:.3f} < {m_pass_pf['base_rate_neglect']:.3f})."
+    )
+
+    # 5. Active Information Gain ranking
+    w = goal_weights(ext, "Core thesis fast")
+    recs = rank_diagnostic_questions(ext, {n.id: "Shaky" for n in ext.nodes}, {}, w)
+    assert len(recs) == 6
+    assert recs[0].expected_info_gain > 0.0
+    print(f"[PASS] EIG active selector top pick: {recs[0].question.id} ({recs[0].expected_info_gain:.4f} bits).")
+
+    # 6. Branch-and-Bound vs Brute-Force Oracle across 30 random DAGs
+    rng = random.Random(221)
+    for trial in range(30):
+        n_nodes = rng.randint(6, 11)
+        nodes = [
+            ConceptNode(
+                id=f"c{i}",
+                title=f"Concept {i}",
+                summary="Summary",
+                example="Example",
+                read_minutes=rng.randint(1, 5),
+                importance=round(rng.uniform(0.2, 1.0), 2),
+                source_location=f"Page {i+1}",
+                source_quote="sample",
+            )
+            for i in range(n_nodes)
+        ]
+        edges = []
+        for i in range(n_nodes):
+            for j in range(i + 1, n_nodes):
+                if rng.random() < 0.30:
+                    edges.append(PrereqEdge(source=f"c{i}", target=f"c{j}", reason="r", confidence=0.8))
+        rand_ext = ConceptGraphExtraction(
+            doc_title="T", doc_thesis="Th", nodes=nodes, edges=edges, questions=[]
+        )
+        m = {n.id: rng.uniform(0.05, 0.90) for n in nodes}
+        rw = {n.id: rng.uniform(0.2, 2.0) for n in nodes}
+        budget = rng.randint(4, 15)
+        plan = plan_reading_path(rand_ext, m, rw, budget_minutes=budget)
+        oracle = brute_force_oracle(rand_ext, m, rw, budget)
+        assert abs(plan.expected_gain - oracle) <= 1e-2, f"Mismatch on trial {trial}: {plan.expected_gain} vs {oracle}"
+        assert plan.prereq_violations == 0
+        assert plan.total_minutes <= budget
+    print("[PASS] Branch-and-Bound matched exact 2^N brute-force oracle on 30/30 random DAGs with 0 violations.")
+
+    # 7. Interactive HTML visualization check
+    plan_demo = plan_reading_path(ext, m_base, w, budget_minutes=10)
+    html_out = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids)
+    assert "<svg " in html_out and "#1</text>" in html_out
+    print(f"[PASS] Self-contained SVG DAG rendered ({len(html_out)} chars), demo path={plan_demo.ordered_ids}.")
+
+
+if __name__ == "__main__":
+    main()
