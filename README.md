@@ -41,8 +41,8 @@ export GEMINI_API_KEY="your-gemini-api-key"
 export ADMIN_CODE="your-private-researcher-passcode"
 streamlit run app.py --server.port 8501
 
-# 4. Compile the ICLR 2026 Progress Report LaTeX template (after adding author prose)
-cd report && pdflatex progress_template.tex && bibtex progress_template && pdflatex progress_template.tex && pdflatex progress_template.tex
+# 4. Compile the ICLR 2026 Final Report LaTeX template (after adding author prose)
+cd report && pdflatex final_template.tex && bibtex final_template && pdflatex final_template.tex && pdflatex final_template.tex
 ```
 
 ## Deploy on Streamlit Community Cloud
@@ -72,4 +72,4 @@ Per the [CS221 Impact Track Guidelines](https://stanford-cs221.github.io/autumn2
 | `run.sh` | Local startup script loading `.env.local` and launching Streamlit on port 8501 | AI-assisted shell helper, run by author |
 | `requirements.txt` | Python package dependency list | AI-assisted config, verified by author |
 | `.streamlit/config.toml` | Streamlit theme and 50 MB upload limit configuration | AI-assisted config |
-| `report/progress_template.tex` & `report/references.bib` | Official ICLR 2026 LaTeX formatting scaffold (zero AI prose), verified BibTeX citations, and prototype screenshots (`report/figures/`) | AI-assisted LaTeX formatting & citation lookup; all report prose written by author |
+| `report/final_template.tex` & `report/references.bib` | Official ICLR 2026 Final Report LaTeX scaffold (zero AI prose), verified BibTeX citations, architecture figure, and screenshots (`report/figures/`) | AI-assisted LaTeX formatting & citation lookup; all report prose written by author |
