@@ -597,12 +597,12 @@ def _render_quiz(ext, weights: dict[str, float]) -> None:
 def _render_feedback(ext, plan, goal_mode: str, budget_minutes: int, marginals: dict[str, float]) -> None:
     verified_count = sum(1 for n in ext.nodes if n.quote_verified)
     with st.expander(
-        "Help improve ConceptGPS: share 1-minute feedback for a Stanford CS221 class study",
+        "Help improve ConceptGPS: share 1-minute feedback",
         key="feedback_box",
         on_change="rerun",
     ):
         st.caption(
-            "Submitting saves anonymized session numbers and your comments for the researcher. "
+            "Submitting saves anonymized session numbers and your comments to help improve ConceptGPS. "
             "No document text or personal details are stored."
         )
         elapsed_sec = int(time.time() - (ss.session_start or time.time()))
@@ -610,7 +610,7 @@ def _render_feedback(ext, plan, goal_mode: str, budget_minutes: int, marginals: 
 
         with st.form("study_feedback_form"):
             consent_ok = st.checkbox(
-                "Voluntary consent: I agree to share my anonymized interaction metrics and feedback for a Stanford CS221 class project. I can stop anytime.",
+                "Voluntary consent: I agree to share my anonymized interaction metrics and feedback to help improve ConceptGPS. I can stop anytime.",
                 value=False,
             )
             c1, c2 = st.columns(2)
@@ -692,7 +692,7 @@ def _render_feedback(ext, plan, goal_mode: str, budget_minutes: int, marginals: 
                     secrets_obj = None
                 row_id, _ = save_response(row, st_secrets=secrets_obj)
                 ss.submitted_id = row_id
-                st.success(f"Thank you, {nick}! Your feedback was saved for the researcher.")
+                st.success(f"Thank you, {nick}! Your feedback was saved.")
 
 
 def _step_details_html(node, is_video: bool) -> str:
@@ -1074,7 +1074,7 @@ def render_workspace() -> None:
                 type="primary",
                 on_click=_keep_going,
             )
-        st.caption("Part of the class study? The 1-minute feedback form is at the bottom of the page.")
+        st.caption("Have a minute? The 1-minute feedback form is at the bottom of the page.")
 
     # An empty route is explained once, in the route summary above, so nothing is repeated here
     upcoming = next((nid for nid in steps if nid not in done_set), None)
