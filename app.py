@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import time
 
@@ -123,14 +124,12 @@ st.caption(
 )
 st.markdown(
     """
-    <div style="display:flex;flex-wrap:wrap;gap:14px;padding:9px 14px;margin:4px 0 14px 0;
-                background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;
-                font-size:13px;color:#334155;">
-      <span><b>1.</b> Load a PDF, article, or YouTube link in the sidebar</span>
-      <span style="color:#cbd5e1;">|</span>
-      <span><b>2.</b> Click any box on the map to preview the idea &amp; exact source</span>
-      <span style="color:#cbd5e1;">|</span>
-      <span><b>3.</b> Take the 1-min check below to customize your path</span>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;
+                padding:10px 14px;margin:2px 0 12px 0;background:#f8fafc;
+                border:1px solid #e2e8f0;border-radius:10px;font-size:13px;color:#334155;">
+      <div><b>1. Load content</b><br/><span style="color:#64748b;">PDF, web article, or YouTube link</span></div>
+      <div><b>2. Explore the map</b><br/><span style="color:#64748b;">Click any box for takeaway &amp; source</span></div>
+      <div><b>3. Personalize</b><br/><span style="color:#64748b;">1-min check tailors your path</span></div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -292,6 +291,8 @@ elif st.session_state.source_type == "url" and st.session_state.source_url:
 verified_count = sum(1 for n in ext.nodes if n.quote_verified)
 cov_delta = plan.coverage_pct - plan.linear_coverage_pct
 grounding_note = "video timestamps" if st.session_state.source_type == "youtube" else "quotes checked"
+_has_delta_arrow = "delta_arrow" in inspect.signature(st.metric).parameters
+_no_arrow = {"delta_arrow": "off"} if _has_delta_arrow else {}
 
 m1, m2, m3, m4 = st.columns(4)
 m1.metric(
@@ -300,13 +301,15 @@ m1.metric(
     delta=f"{len(ext.edges)} connections",
     delta_color="off",
     help="Main ideas extracted from your source, laid out from basics on the left to advanced takeaways on the right.",
+    **_no_arrow,
 )
 m2.metric(
-    "Source Grounding",
+    "Source Check",
     f"{verified_count} of {len(ext.nodes)}",
     delta=grounding_note,
     delta_color="off",
     help="Each idea is tied back to an exact quote or video timestamp from the original source so you can double-check it.",
+    **_no_arrow,
 )
 m3.metric(
     "Your Plan",
@@ -314,13 +317,15 @@ m3.metric(
     delta=f"{plan.total_minutes} of {budget_minutes} min",
     delta_color="off",
     help="The best order of steps that fits inside your available time without skipping foundational basics.",
+    **_no_arrow,
 )
 m4.metric(
-    "New Ground Covered",
+    "Plan Coverage",
     f"{plan.coverage_pct}%",
-    delta=f"{cov_delta:+d}% vs start-to-finish" if cov_delta != 0 else "0 skipped basics",
+    delta=f"{cov_delta:+d}% vs straight read" if cov_delta != 0 else "0 skipped basics",
     delta_color="normal" if cov_delta != 0 else "off",
     help="Share of the important ideas you do not know yet that your timed plan covers, without skipping any basics first.",
+    **({} if cov_delta != 0 else _no_arrow),
 )
 
 # Interactive Concept Map
