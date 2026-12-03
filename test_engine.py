@@ -14,9 +14,12 @@ from cs221_engine import (
     MASTERY_THRESHOLD,
     build_nx_dag,
     compute_exact_marginals,
+    default_focus_node,
+    focus_chain,
     goal_weights,
     plan_reading_path,
     rank_diagnostic_questions,
+    suggested_minutes,
 )
 from graph_builder import (
     SAMPLE_ARTICLE_TEXT,
@@ -56,9 +59,11 @@ def brute_force_oracle(extraction, marginals, weights, budget):
 
 def main() -> None:
     root = Path(__file__).parent
-    for fname in ("models.py", "ingest.py", "graph_builder.py", "cs221_engine.py", "viz.py", "study_store.py", "app.py"):
+    for fname in (
+        "models.py", "ingest.py", "graph_builder.py", "cs221_engine.py", "viz.py", "ui_theme.py", "study_store.py", "app.py"
+    ):
         py_compile.compile(str(root / fname), doraise=True)
-    print("[PASS] All 7 Python files compile cleanly.")
+    print("[PASS] All 8 Python files compile cleanly.")
 
     # 1. Demo graph & quote grounding
     ext, text = load_demo_graph()
@@ -178,28 +183,64 @@ def main() -> None:
     assert plan_demo.ordered_ids != plan_thorough.ordered_ids
     assert 0 <= plan_demo.coverage_pct <= 100
     assert 0 <= plan_demo.linear_coverage_pct <= 100
-    html_uncal = render_concept_dag_html(
-        ext, m_base, plan_focus_premortem.ordered_ids, focus_node_id="pre_mortem", calibrated=False
+    html_route = render_concept_dag_html(ext, m_base, plan_focus_premortem.ordered_ids, focus_node_id="pre_mortem")
+    assert "<svg " in html_route and "#1</text>" in html_route and "Quoted from" in html_route
+    assert "showEdge(" in html_route and "YOUR GOAL</text>" in html_route
+    assert "Your route" in html_route and "Not in this route" in html_route and "Not needed for your goal" in html_route
+    assert "% familiar" not in html_route and "% known" not in html_route, "Cards should not show raw percentages"
+    assert "Top-to-Bottom View" in html_route and recommended_iframe_height(ext) >= 520
+
+    # Done overlay, explicit vs. inferred known states
+    m_known_mix = compute_exact_marginals(
+        ext, {**{n.id: "Shaky" for n in ext.nodes}, "inside_vs_outside_view": "Know it"}, {}
     )
-    assert "<svg " in html_uncal and "#1</text>" in html_uncal and "Quoted from" in html_uncal
-    assert "Not checked yet" in html_uncal and "showEdge(" in html_uncal
-    assert "Saved for later" in html_uncal and "In your plan" in html_uncal and "GOAL</text>" in html_uncal
-    assert "Top-to-Bottom View" in html_uncal and recommended_iframe_height(ext) >= 520
-    m_known_mix = compute_exact_marginals(ext, {**{n.id: "Shaky" for n in ext.nodes}, "reference_class_forecasting": "Know it"}, {})
-    html_out = render_concept_dag_html(
-        ext, m_known_mix, plan_focus_premortem.ordered_ids, focus_node_id="pre_mortem", calibrated=True
+    inferred_ids = {
+        nid for nid, p in m_known_mix.items() if p >= MASTERY_THRESHOLD and nid != "inside_vs_outside_view"
+    }
+    plan_mix = plan_reading_path(ext, m_known_mix, w_friendly, budget_minutes=10)
+    html_mix = render_concept_dag_html(
+        ext,
+        m_known_mix,
+        plan_mix.ordered_ids,
+        done_ids={plan_mix.ordered_ids[0]},
+        inferred_known_ids=inferred_ids,
     )
-    assert "% known" in html_out and "KNOWN" in html_out
-    notes_md = build_study_notes_markdown(ext, plan_demo.ordered_ids, "Get the big picture fast", plan_demo.total_minutes)
-    assert "## Personalized Study Plan" in notes_md and "In practice:" in notes_md
-    html_yt = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids, source_type="youtube")
-    assert "Video at" in html_yt and "const IS_VIDEO = true;" in html_yt
+    assert "Known \u00b7 skipped" in html_mix and "Done \u00b7" in html_mix
+    if inferred_ids:
+        assert "Probably known \u00b7 skipped" in html_mix
+    notes_md = build_study_notes_markdown(
+        ext, plan_demo.ordered_ids, "Get the big picture fast", plan_demo.total_minutes, done_ids={plan_demo.ordered_ids[0]}
+    )
+    assert "## Personalized Study Plan" in notes_md and "In practice:" in notes_md and "(done)" in notes_md
+    html_yt = render_concept_dag_html(
+        ext, m_base, plan_demo.ordered_ids, source_type="youtube", source_url="https://www.youtube.com/watch?v=aircAruvnKk"
+    )
+    assert "Said at" in html_yt and "const IS_VIDEO = true;" in html_yt
     app_src = (root / "app.py").read_text(encoding="utf-8")
     assert "Under the hood: CS221" not in app_src and "Expected Information Gain" not in app_src
     print(
-        f"[PASS] Self-contained SVG DAG rendered ({len(html_uncal)} chars), "
+        f"[PASS] Self-contained SVG DAG rendered ({len(html_route)} chars), "
         f"demo path={plan_demo.ordered_ids}, thorough={len(plan_thorough.ordered_ids)} steps, "
-        f"focus(pre_mortem)={plan_focus_premortem.ordered_ids}, coverage={plan_demo.coverage_pct}%."
+        f"focus(pre_mortem)={plan_focus_premortem.ordered_ids}, inferred known={sorted(inferred_ids)}."
+    )
+
+    # 7b. Goal helpers: suggested time, focus trail, and default focus target
+    assert suggested_minutes(ext, m_base, "Get the big picture fast") == 10
+    assert suggested_minutes(ext, m_base, "Learn it thoroughly") == sum(n.read_minutes for n in ext.nodes)
+    chain_minutes, chain_ids = focus_chain(ext, m_base, "pre_mortem")
+    assert chain_ids[-1] == "pre_mortem" and "reference_class_forecasting" not in chain_ids
+    assert suggested_minutes(ext, m_base, "Focus on one specific idea", "pre_mortem") == chain_minutes
+    assert default_focus_node(ext) in {n.id for n in ext.nodes}
+    # Explicitly known idea stays known even after adding back an inferred child
+    m_add_back = compute_exact_marginals(
+        ext,
+        {**{n.id: "Shaky" for n in ext.nodes}, "inside_vs_outside_view": "Know it", "base_rate_neglect": "New to me"},
+        {},
+    )
+    assert m_add_back["base_rate_neglect"] < MASTERY_THRESHOLD
+    print(
+        f"[PASS] Goal helpers verified (focus trail to pre_mortem = {chain_minutes} min; "
+        f"added-back child belief {m_add_back['base_rate_neglect']:.3f}, parent {m_add_back['inside_vs_outside_view']:.3f})."
     )
 
     # 8. YouTube URL & timestamp helpers
@@ -244,6 +285,38 @@ def main() -> None:
         assert "TestUser-1" in csv_text and "Prerequisite chain" in csv_text
     study_store.DB_PATH = orig_db
     print("[PASS] Study storage SQLite save/load/CSV export verified cleanly.")
+
+    # 10. End-to-end app flow in Streamlit's headless AppTest (landing -> sample -> goals -> study -> new doc)
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(root / "app.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state["view"] == "landing"
+    assert any("sample" in b.label.lower() for b in at.button), "Landing page should offer the sample reading"
+    at.button(key="try_sample").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["view"] == "workspace"
+    assert at.slider(key="budget_minutes").value == 10
+    at.session_state["goal_key"] = "all"
+    at.run()
+    assert not at.exception, at.exception
+    assert at.slider(key="budget_minutes").value == sum(n.read_minutes for n in ext.nodes)
+    at.button(key="btn_done_inside_vs_outside_view").click().run()
+    assert not at.exception, at.exception
+    assert "inside_vs_outside_view" in at.session_state["done_ids"]
+    known_key = f"known_pills_{at.session_state['doc_seq']}"
+    at.session_state[known_key] = ["anchoring"]
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state["self_ratings"]["anchoring"] == "Know it"
+    at.session_state["goal_key"] = "focus"
+    at.run()
+    assert not at.exception, at.exception
+    at.button(key="new_doc").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["view"] == "landing"
+    print("[PASS] End-to-end app flow verified: landing, sample, goal switch, mark done, skip known, focus, new document.")
 
 
 if __name__ == "__main__":

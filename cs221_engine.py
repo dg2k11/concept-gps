@@ -102,6 +102,71 @@ def goal_weights(
     return weights
 
 
+def focus_chain(
+    extraction: ConceptGraphExtraction,
+    marginals: dict[str, float],
+    focus_node_id: str | None,
+) -> tuple[int, list[str]]:
+    """Returns the minutes and ordered ids of the trail a reader needs to understand one idea."""
+    if not focus_node_id:
+        return 0, []
+    g = build_nx_dag(extraction)
+    if focus_node_id not in g:
+        return 0, []
+    node_map = {n.id: n for n in extraction.nodes}
+    needed = nx.ancestors(g, focus_node_id) | {focus_node_id}
+    topo = list(nx.topological_sort(g))
+    trail = [nid for nid in topo if nid in needed and marginals.get(nid, 0.5) < MASTERY_THRESHOLD]
+    if not trail:
+        trail = [nid for nid in topo if nid in needed]
+    return sum(node_map[nid].read_minutes for nid in trail), trail
+
+
+def suggested_minutes(
+    extraction: ConceptGraphExtraction,
+    marginals: dict[str, float],
+    goal_mode: str,
+    focus_node_id: str | None = None,
+) -> int:
+    """Suggests a time budget that fits the reader's goal and what they already know."""
+    unmastered = [n for n in extraction.nodes if marginals.get(n.id, 0.5) < MASTERY_THRESHOLD]
+    pool = unmastered if unmastered else extraction.nodes
+    total = sum(n.read_minutes for n in pool)
+    if goal_mode in ("Deep mastery", "Learn it thoroughly"):
+        return max(4, total)
+    if goal_mode in ("Understand a specific concept", "Focus on one specific idea") and focus_node_id:
+        chain_minutes, _ = focus_chain(extraction, marginals, focus_node_id)
+        return max(4, chain_minutes)
+    return max(6, min(14, int(round(total * 0.52))))
+
+
+def default_focus_node(extraction: ConceptGraphExtraction) -> str | None:
+    """Picks a substantive idea with real prerequisites as the default target for Focus mode."""
+    if not extraction.nodes:
+        return None
+    g = build_nx_dag(extraction)
+    topo = list(nx.topological_sort(g))
+    if not topo:
+        return extraction.nodes[0].id
+    depths: dict[str, int] = {}
+    for nid in topo:
+        preds = list(g.predecessors(nid))
+        depths[nid] = 0 if not preds else max(depths[p] + 1 for p in preds)
+    max_depth = max(depths.values(), default=0)
+    node_map = {n.id: n for n in extraction.nodes}
+    ranked = sorted(
+        topo,
+        key=lambda nid: (
+            1 <= depths[nid] < max_depth,
+            depths[nid] >= 1,
+            node_map[nid].importance,
+            depths[nid],
+        ),
+        reverse=True,
+    )
+    return ranked[0]
+
+
 def _binary_entropy(p: float) -> float:
     p = min(max(p, 1e-9), 1.0 - 1e-9)
     return -(p * math.log2(p) + (1.0 - p) * math.log2(1.0 - p))
