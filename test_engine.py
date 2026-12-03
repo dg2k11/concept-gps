@@ -169,6 +169,7 @@ def main() -> None:
     assert 0 <= plan_demo.linear_coverage_pct <= 100
     html_out = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids)
     assert "<svg " in html_out and "#1</text>" in html_out and "Quoted from" in html_out
+    assert "Unfamiliar" in html_out and "Start at #1" in html_out.replace("start at #1", "Start at #1")
     html_yt = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids, source_type="youtube")
     assert "Video at" in html_yt and "const IS_VIDEO = true;" in html_yt
     print(

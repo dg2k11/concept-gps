@@ -18,9 +18,9 @@ def _node_palette(prob: float, on_path: bool) -> tuple[str, str, str, str]:
     if prob >= MASTERY_THRESHOLD:
         fill, border, ink, status = "#dcfce7", "#15803d", "#14532d", "Already know"
     elif prob >= 0.40:
-        fill, border, ink, status = "#fef9c3", "#ca8a04", "#713f12", "Worth a look"
+        fill, border, ink, status = "#fef9c3", "#ca8a04", "#713f12", "Partial"
     else:
-        fill, border, ink, status = "#fee2e2", "#dc2626", "#7f1d1d", "Start here"
+        fill, border, ink, status = "#fee2e2", "#dc2626", "#7f1d1d", "Unfamiliar"
     if on_path:
         border = "#1d4ed8"
     return fill, border, ink, status
@@ -210,9 +210,9 @@ def render_concept_dag_html(
   <div class="wrap">
     <div class="legend">
       <span><span class="dot" style="background:#dcfce7;border:2px solid #15803d;"></span>Already know (75%+)</span>
-      <span><span class="dot" style="background:#fef9c3;border:2px solid #ca8a04;"></span>Worth a look (40&ndash;74%)</span>
-      <span><span class="dot" style="background:#fee2e2;border:2px solid #dc2626;"></span>Start here (&lt;40%)</span>
-      <span><span class="dot" style="background:#ffffff;border:3px solid #1d4ed8;"></span><b>#1, #2...</b> Recommended order</span>
+      <span><span class="dot" style="background:#fef9c3;border:2px solid #ca8a04;"></span>Partial (40&ndash;74%)</span>
+      <span><span class="dot" style="background:#fee2e2;border:2px solid #dc2626;"></span>Unfamiliar (&lt;40%)</span>
+      <span><span class="dot" style="background:#ffffff;border:3px solid #1d4ed8;"></span><b>#1, #2...</b> Your path (start at #1)</span>
       <span style="margin-left:auto;color:#64748b;">Hover or click any box for takeaway &amp; source</span>
     </div>
     <div class="canvas">
