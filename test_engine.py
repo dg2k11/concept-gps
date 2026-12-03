@@ -26,7 +26,7 @@ from graph_builder import (
 )
 from ingest import canonical_youtube_url, extract_youtube_video_id, timestamp_to_seconds
 from models import ConceptGraphExtraction, ConceptNode, DiagnosticQuestion, PrereqEdge
-from viz import render_concept_dag_html
+from viz import recommended_iframe_height, render_concept_dag_html
 
 
 def brute_force_oracle(extraction, marginals, weights, budget):
@@ -170,6 +170,7 @@ def main() -> None:
     html_out = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids)
     assert "<svg " in html_out and "#1</text>" in html_out and "Quoted from" in html_out
     assert "Saved for later" in html_out and "In your plan" in html_out
+    assert "Top-to-Bottom View" in html_out and recommended_iframe_height(ext) >= 580
     html_yt = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids, source_type="youtube")
     assert "Video at" in html_yt and "const IS_VIDEO = true;" in html_yt
     print(

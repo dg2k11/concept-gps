@@ -32,9 +32,22 @@ from ingest import (
     timestamp_to_seconds,
 )
 from study_store import load_all_responses, responses_to_csv, save_response
-from viz import render_concept_dag_html
+from viz import recommended_iframe_height, render_concept_dag_html
 
 st.set_page_config(page_title="ConceptGPS", page_icon="🧭", layout="wide")
+st.markdown(
+    """
+    <style>
+      .block-container {
+        padding-top: 1.5rem;
+        padding-left: 2rem;
+        padding-right: 2rem;
+        max-width: 100%;
+      }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 
 def _init_state() -> None:
@@ -400,14 +413,15 @@ m4.metric(
 )
 
 # Interactive Concept Map
+map_height = recommended_iframe_height(ext)
 dag_html = render_concept_dag_html(
     ext,
     marginals,
     plan.ordered_ids,
-    height_px=430,
+    height_px=map_height,
     source_type=st.session_state.source_type,
 )
-components.html(dag_html, height=445, scrolling=False)
+components.html(dag_html, height=map_height + 16, scrolling=True)
 
 # Three actionable tabs below the map
 tab_path, tab_calibrate, tab_study = st.tabs(
