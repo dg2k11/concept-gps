@@ -67,10 +67,11 @@ def brute_force_oracle(extraction, marginals, weights, budget):
 def main() -> None:
     root = Path(__file__).parent
     for fname in (
-        "models.py", "ingest.py", "graph_builder.py", "cs221_engine.py", "viz.py", "ui_theme.py", "study_store.py", "app.py"
+        "models.py", "ingest.py", "graph_builder.py", "cs221_engine.py", "viz.py", "ui_theme.py", "study_store.py",
+        "notes_export.py", "app.py",
     ):
         py_compile.compile(str(root / fname), doraise=True)
-    print("[PASS] All 8 Python files compile cleanly.")
+    print("[PASS] All 9 Python files compile cleanly.")
 
     # 1. Demo graph & quote grounding
     ext, text = load_demo_graph()
@@ -325,6 +326,42 @@ def main() -> None:
             if v is not None:
                 os.environ[k] = v
     print("[PASS] Study storage SQLite save/load/CSV export verified cleanly; backup-off status reported.")
+
+    # 9b. Downloadable notes as Word and PDF
+    import io as _io
+    import zipfile
+
+    import fitz
+
+    from notes_export import build_notes_docx, build_notes_pdf, gather_notes, notes_filename
+
+    route = plan_demo.ordered_ids
+    notes = gather_notes(
+        ext, route, "Big picture", plan_demo.total_minutes, done_ids={route[0]}, source_label="Sample reading",
+        known_ids=["groupthink"], later_ids=["pre_mortem"],
+    )
+    notes.steps[0].summary += " Unicode check: \u201cquotes\u201d \u2014 caf\u00e9 \u2192 \u2713."
+    docx_bytes = build_notes_docx(notes)
+    with zipfile.ZipFile(_io.BytesIO(docx_bytes)) as z:
+        body = z.read("word/document.xml").decode("utf-8")
+    first_title = load_demo_graph()[0].nodes[0].title
+    assert docx_bytes[:2] == b"PK" and "In practice: " in body and "Left for later: " in body
+    pdf_bytes = build_notes_pdf(notes)
+    pdf_text = "".join(page.get_text() for page in fitz.open(stream=pdf_bytes, filetype="pdf"))
+    step_titles = [n.title for n in ext.nodes if n.id in route]
+    assert pdf_bytes[:5] == b"%PDF-" and all(t.split()[0] in pdf_text for t in step_titles)
+    assert "Done \u2713" in pdf_text and "caf\u00e9" in pdf_text and "Skipped because you know them" in pdf_text
+    video = gather_notes(
+        ext, route[:2], "Learn it all", 5, source_label="YouTube video", source_type="youtube",
+        source_url="https://www.youtube.com/watch?v=aircAruvnKk",
+    )
+    for step in video.steps:
+        step.where, step.link = "Said around 02:43", "https://www.youtube.com/watch?v=aircAruvnKk&t=163s"
+    video_pdf = fitz.open(stream=build_notes_pdf(video), filetype="pdf")
+    assert any(link.get("uri", "").endswith("t=163s") for page in video_pdf for link in page.get_links())
+    assert notes_filename(notes, "pdf").endswith("-study-notes.pdf") and first_title
+    print(f"[PASS] Study notes export as Word ({len(docx_bytes) // 1024} KB) and PDF ({len(pdf_bytes) // 1024} KB), "
+          "with Unicode text and clickable video moments.")
 
     # 10. Input routing and friendly ingest errors
     assert pick_source("notes.pdf", "https://example.com", "some text") == ("pdf", "notes.pdf")
@@ -653,7 +690,7 @@ def run_app_journey(root: Path, text_pdf: bytes) -> None:
         # Knowing a later idea suggests the reader knows the basics it builds on
         at.session_state[known_key] = ["planning_fallacy"]
         ok(at.run())
-        assert "you probably know what it builds on" in texts(at.markdown)
+        assert "you probably know the ideas it builds on" in texts(at.markdown)
         route_keys = {b.key for b in at.button if b.key and b.key.startswith("btn_done_")}
         assert route_keys, "Route should still have steps"
         assert "btn_done_planning_fallacy" not in route_keys, "A known idea should leave the route"

@@ -53,7 +53,8 @@ from ui_theme import (
     step_header_html,
     topbar_html,
 )
-from viz import build_study_notes_markdown, join_titles, recommended_iframe_height, render_concept_dag_html
+from viz import join_titles, recommended_iframe_height, render_concept_dag_html
+from notes_export import build_notes_docx, build_notes_pdf, gather_notes, notes_filename
 
 st.set_page_config(
     page_title="ConceptGPS · Learn any document in the right order",
@@ -74,6 +75,7 @@ GOAL_ENGINE = {
     "all": "Learn it thoroughly",
     "focus": "Focus on one specific idea",
 }
+GOAL_NAMES = {"big": "Big picture", "all": "Learn it all", "focus": "One idea"}
 SOURCE_LABELS = {
     "demo": "Sample reading",
     "pdf": "PDF",
@@ -693,6 +695,31 @@ def _render_feedback(ext, plan, goal_mode: str, budget_minutes: int, marginals: 
                 st.success(f"Thank you, {nick}! Your feedback was saved for the researcher.")
 
 
+def _step_details_html(node, is_video: bool) -> str:
+    """The example and the source quote for one study step."""
+    source_bits = ""
+    if is_video:
+        secs = timestamp_to_seconds(node.source_location)
+        if secs is not None and ss.source_url:
+            sep = "&" if "?" in ss.source_url else "?"
+            source_bits = (
+                f' &middot; <a href="{html.escape(ss.source_url)}{sep}t={secs}s" target="_blank" '
+                f'rel="noopener">Watch at {html.escape(node.source_location)}</a>'
+            )
+        where = f"Said around {node.source_location}"
+    else:
+        where = (
+            f"From {node.source_location}"
+            if node.quote_verified
+            else f"Check {node.source_location} ({int(node.quote_match_score * 100)}% match)"
+        )
+    return (
+        f'<div class="cg-practice"><b>In practice:</b> {html.escape(node.example)}</div>'
+        f'<div class="cg-quote">&ldquo;{html.escape(node.source_quote)}&rdquo; '
+        f'<span class="cg-quote-src">{html.escape(where)}</span>{source_bits}</div>'
+    )
+
+
 def render_workspace() -> None:
     _keep_plan_settings()
     ext = ss.extraction
@@ -722,9 +749,9 @@ def render_workspace() -> None:
         ss.just_built = ""
 
     matched = sum(1 for n in ext.nodes if n.quote_verified)
+    # Total study time lives in the route summary below, so the header keeps to what was found
     facts = [
         (f"{len(ext.nodes)} key ideas", False),
-        (f"About {total_minutes} min to study every idea", False),
         (
             f"{matched} of {len(ext.nodes)} ideas linked to a moment in the video"
             if is_video
@@ -746,10 +773,8 @@ def render_workspace() -> None:
     )
 
     # ---- 1. Plan your route ----
-    st.markdown(
-        section_html(1, "Plan your route", "Pick a goal and how much time you have. Skip anything you already know."),
-        unsafe_allow_html=True,
-    )
+    # Section titles carry no extra subtitle: the labels inside each card already say what to do
+    st.markdown(section_html(1, "Plan your route"), unsafe_allow_html=True)
     with st.container(border=True, key="plan_card"):
         c_goal, c_time = st.columns([1.3, 1], gap="large")
         with c_goal:
@@ -813,14 +838,11 @@ def render_workspace() -> None:
             "focus": suggested_minutes(ext, marginals, GOAL_ENGINE["focus"], focus_node_id),
         }
         rec = rec_minutes[goal_key]
-        time_note = ""
         signature = (doc_seq, goal_key, focus_node_id)
         if ss.last_goal_signature != signature:
-            user_switched = ss.last_goal_signature is not None and ss.last_goal_signature[0] == doc_seq
+            # Each goal starts at its suggested time; the goal line below says how long that is
             ss.budget_minutes = max(4, min(slider_max, rec))
             ss.last_goal_signature = signature
-            if user_switched:
-                time_note = f"Set to {ss.budget_minutes} min for this goal. Drag to change it."
 
         with c_time:
             ss.budget_minutes = max(4, min(slider_max, int(ss.budget_minutes)))
@@ -869,8 +891,6 @@ def render_workspace() -> None:
         goal_desc_slot.markdown(f'<div class="cg-goal-desc">{html.escape(goal_desc)}</div>', unsafe_allow_html=True)
 
         with time_hint_slot:
-            if time_note:
-                st.caption(time_note)
             if (
                 goal_key == "focus"
                 and focus_node_id
@@ -913,58 +933,55 @@ def render_workspace() -> None:
             if nid not in path_set and marginals.get(nid, 0.5) >= MASTERY_THRESHOLD and nid not in evidence
         ]
         if inferred:
-            # The guess runs backward: an idea you know suggests you know the basics it builds on
+            # The guess runs backward: an idea you know suggests you know the basics it builds on.
+            # The guessed ideas appear once, as buttons, rather than in the sentence and again on buttons.
             inferred_set = set(inferred)
             sources = [nid for nid in topo_ids if nid in evidence and nx.ancestors(g, nid) & inferred_set]
-            names = html.escape(join_titles([title_of(nid) for nid in inferred]))
-            pronoun = "it" if len(inferred) == 1 else "them"
             if sources:
                 shown = [title_of(nid) for nid in sources[:2]]
                 verb = "it builds" if len(shown) == 1 else "they build"
-                note = (
-                    f"Since you know <b>{html.escape(join_titles(shown))}</b>, you probably know what {verb} on: "
-                    f"<b>{names}</b>. Your route skips {pronoun}. Not sure? Keep {pronoun} in."
+                lead = (
+                    f"Since you know <b>{html.escape(join_titles(shown))}</b>, you probably know the ideas {verb} on, "
+                    "so your route skips them."
                 )
             else:
-                note = (
-                    f"From what you told us, you probably know <b>{names}</b> too, so your route skips {pronoun}. "
-                    f"Not sure? Keep {pronoun} in."
+                lead = "From what you told us, you probably know these ideas too, so your route skips them."
+            with st.container(key="infer_box"):
+                st.markdown(
+                    f'<div class="cg-infer-text">{lead} Tap any you still want to study.</div>',
+                    unsafe_allow_html=True,
                 )
-            st.markdown(f'<div class="cg-infer">{note}</div>', unsafe_allow_html=True)
-        if inferred or known_set:
-            with st.container(horizontal=True, gap="small", vertical_alignment="center"):
-                for nid in inferred[:4]:
-                    st.button(
-                        f"Keep {title_of(nid)}",
-                        key=f"addback_{nid}",
-                        type="secondary",
-                        icon=":material/add:",
-                        on_click=_add_back,
-                        args=(nid,),
-                    )
-                if known_set:
-                    st.button(
-                        "Clear what I know",
-                        key="clear_known",
-                        type="tertiary",
-                        icon=":material/close:",
-                        on_click=_clear_known,
-                    )
+                with st.container(horizontal=True, gap="small", vertical_alignment="center"):
+                    for nid in inferred[:6]:
+                        st.button(
+                            title_of(nid),
+                            key=f"addback_{nid}",
+                            type="secondary",
+                            icon=":material/add:",
+                            help="Put it back in your route",
+                            on_click=_add_back,
+                            args=(nid,),
+                        )
+        if known_set:
+            st.button(
+                "Clear what I know",
+                key="clear_known",
+                type="tertiary",
+                icon=":material/close:",
+                on_click=_clear_known,
+            )
 
         # A key plus state tracking keeps the box open after "Check my answer", even when
         # the "probably know" note appears above it and shifts the layout
         with st.expander(
-            "Not sure what you know? Answer a few quick questions instead",
+            "Not sure what you know? Take a quick check",
             key=f"quiz_box_{doc_seq}",
             on_change="rerun",
         ):
             _render_quiz(ext, weights)
 
     # ---- 2. Your route ----
-    st.markdown(
-        section_html(2, "Your route", "Blue boxes are your steps, in order. Click any box or arrow for details."),
-        unsafe_allow_html=True,
-    )
+    st.markdown(section_html(2, "Your route"), unsafe_allow_html=True)
     st.markdown(
         route_summary_html(
             len(plan.ordered_ids),
@@ -995,36 +1012,60 @@ def render_workspace() -> None:
         components.html(dag_html, height=map_height + 14, scrolling=True)
 
     # ---- 3. Study step by step ----
-    st.markdown(
-        section_html(3, "Study step by step", "Read each summary and example, then mark the step done."),
-        unsafe_allow_html=True,
-    )
+    st.markdown(section_html(3, "Study step by step"), unsafe_allow_html=True)
     steps = plan.ordered_ids
     remaining_unknown = [
         nid for nid in topo_ids if nid not in path_set and marginals.get(nid, 0.5) < MASTERY_THRESHOLD
     ]
-    progress_l, progress_r = st.columns([3.3, 1.1], vertical_alignment="center")
-    with progress_l:
-        if steps:
+    known_list = [nid for nid in topo_ids if nid not in path_set and marginals.get(nid, 0.5) >= MASTERY_THRESHOLD]
+    if steps:
+        progress_l, progress_r = st.columns([3.0, 1.4], vertical_alignment="bottom", gap="large")
+        with progress_l:
             st.markdown(
                 f'<div class="cg-progress-text"><b>{len(done_set)} of {len(steps)}</b> steps done</div>',
                 unsafe_allow_html=True,
             )
             st.progress(len(done_set) / len(steps))
-    with progress_r:
-        notes_md = build_study_notes_markdown(ext, steps, goal_mode, plan.total_minutes, done_ids=done_set)
-        st.download_button(
-            "Download notes",
-            data=notes_md,
-            file_name="conceptgps_study_notes.md",
-            mime="text/markdown",
-            icon=":material/download:",
-            use_container_width=True,
-        )
+        with progress_r:
+            goal_name = GOAL_NAMES[goal_key] + (f": {focus_title}" if goal_key == "focus" and focus_title else "")
+            notes = gather_notes(
+                ext,
+                steps,
+                goal_name,
+                plan.total_minutes,
+                done_ids=done_set,
+                source_label=SOURCE_LABELS.get(ss.source_type, "Reading"),
+                source_type=ss.source_type,
+                source_url=ss.source_url,
+                known_ids=known_list,
+                later_ids=remaining_unknown,
+            )
+            st.markdown('<div class="cg-dl-label">Download your notes</div>', unsafe_allow_html=True)
+            with st.container(horizontal=True, gap="small"):
+                # The files are built only when a button is clicked, so planning stays fast
+                st.download_button(
+                    "Word",
+                    data=lambda: build_notes_docx(notes),
+                    file_name=notes_filename(notes, "docx"),
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    icon=":material/description:",
+                    key="dl_docx",
+                    on_click="ignore",
+                    width="stretch",
+                )
+                st.download_button(
+                    "PDF",
+                    data=lambda: build_notes_pdf(notes),
+                    file_name=notes_filename(notes, "pdf"),
+                    mime="application/pdf",
+                    icon=":material/picture_as_pdf:",
+                    key="dl_pdf",
+                    on_click="ignore",
+                    width="stretch",
+                )
 
     if steps and len(done_set) == len(steps):
         st.markdown(finish_html(len(steps), plan.total_minutes), unsafe_allow_html=True)
-        st.caption("Part of the class study? This is a great moment to share 1-minute feedback at the bottom of the page.")
         if remaining_unknown and goal_key != "all":
             extra_minutes = sum(node_by_id[nid].read_minutes for nid in remaining_unknown)
             st.button(
@@ -1033,15 +1074,9 @@ def render_workspace() -> None:
                 type="primary",
                 on_click=_keep_going,
             )
+        st.caption("Part of the class study? The 1-minute feedback form is at the bottom of the page.")
 
-    if not steps and not still_to_learn:
-        st.success(
-            "Nothing left to study for this goal. Not sure about an idea? Tap it again above, "
-            "or use a Keep button, to put it back in your route."
-        )
-    elif not steps:
-        st.info("Your next idea needs a little more time than you've set. Drag the time slider up to start.")
-
+    # An empty route is explained once, in the route summary above, so nothing is repeated here
     upcoming = next((nid for nid in steps if nid not in done_set), None)
     for step_num, nid in enumerate(steps, start=1):
         node = node_by_id[nid]
@@ -1064,31 +1099,13 @@ def render_workspace() -> None:
                 unsafe_allow_html=True,
             )
             st.markdown(f'<div class="cg-step-summary">{html.escape(node.summary)}</div>', unsafe_allow_html=True)
-            st.markdown(
-                f'<div class="cg-practice"><b>In practice:</b> {html.escape(node.example)}</div>',
-                unsafe_allow_html=True,
-            )
-            source_bits = ""
-            if is_video:
-                secs = timestamp_to_seconds(node.source_location)
-                if secs is not None and ss.source_url:
-                    sep = "&" if "?" in ss.source_url else "?"
-                    source_bits = (
-                        f' &middot; <a href="{html.escape(ss.source_url)}{sep}t={secs}s" target="_blank" '
-                        f'rel="noopener">Watch at {html.escape(node.source_location)}</a>'
-                    )
-                where = f"Said around {node.source_location}"
+            details = _step_details_html(node, is_video)
+            if is_next:
+                # The step you're on shows everything; later steps keep their example and quote one click away
+                st.markdown(details, unsafe_allow_html=True)
             else:
-                where = (
-                    f"From {node.source_location}"
-                    if node.quote_verified
-                    else f"Check {node.source_location} ({int(node.quote_match_score * 100)}% match)"
-                )
-            st.markdown(
-                f'<div class="cg-quote">&ldquo;{html.escape(node.source_quote)}&rdquo; '
-                f"<span style=\"font-style:normal;color:#64748b;\">{html.escape(where)}</span>{source_bits}</div>",
-                unsafe_allow_html=True,
-            )
+                with st.expander("Example and source", key=f"more_{doc_seq}_{nid}"):
+                    st.markdown(details, unsafe_allow_html=True)
             with st.container(horizontal=True, gap="small", key=f"actions_{nid}"):
                 st.button(
                     "Mark done",
@@ -1105,27 +1122,6 @@ def render_workspace() -> None:
                     on_click=_mark_known,
                     args=(nid,),
                 )
-
-    known_list = [nid for nid in topo_ids if nid not in path_set and marginals.get(nid, 0.5) >= MASTERY_THRESHOLD]
-    if known_list or remaining_unknown:
-        with st.expander(
-            f"Ideas not in your route ({len(remaining_unknown)} for later, {len(known_list)} already known)",
-            key=f"not_in_route_{doc_seq}",
-            on_change="rerun",
-        ):
-            c_later, c_known = st.columns(2)
-            with c_later:
-                st.markdown("**For later**")
-                if not remaining_unknown:
-                    st.caption("Nothing left for later.")
-                for nid in remaining_unknown:
-                    st.markdown(f"- {title_of(nid)} ({node_by_id[nid].read_minutes} min)")
-            with c_known:
-                st.markdown("**Already known**")
-                if not known_list:
-                    st.caption("Nothing marked as known yet.")
-                for nid in known_list:
-                    st.markdown(f"- {title_of(nid)}")
 
     st.markdown('<div style="height: 18px"></div>', unsafe_allow_html=True)
     _render_feedback(ext, plan, goal_mode, budget_minutes, marginals)

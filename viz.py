@@ -274,7 +274,7 @@ def _build_svg_markup(
     return svg_markup, svg_w, svg_h, edge_meta
 
 
-INSPECTOR_H = 212
+INSPECTOR_H = 262
 LEGEND_H = 50
 TYPICAL_CANVAS_W = 1182  # inner map width at the app's max content width
 FIT_LIMIT = 1.3  # fit the whole map when boxes keep at least ~77% of their natural size
@@ -380,7 +380,7 @@ def render_concept_dag_html(
 
         if status == "route":
             status_label = f"Step {step_of[n.id]} of your route"
-            note = ""
+            note = f"The example and source quote are in step {step_of[n.id]} below."
         elif status == "done":
             status_label = f"Step {step_of[n.id]} \u00b7 done"
             note = "You marked this step done."
@@ -397,12 +397,9 @@ def render_concept_dag_html(
             if known_later:
                 shown = [node_title_by_id[d] for d in known_later[:2]]
                 verb = "builds" if len(shown) == 1 else "build"
-                note = (
-                    f"You know {join_titles(shown)}, which {verb} on this, so you probably know it too. "
-                    "You can add it back in step 1."
-                )
+                note = f"You know {join_titles(shown)}, which {verb} on this. Not sure? Add it back in step 1."
             else:
-                note = "What you told us suggests you know this already. You can add it back in step 1."
+                note = "What you told us suggests you know this already. Not sure? Add it back in step 1."
         elif n.id in not_needed_ids:
             status_label = "Not in this route"
             note = f"Not needed to understand {node_title_by_id.get(focus_node_id, 'your goal')}."
@@ -417,14 +414,17 @@ def render_concept_dag_html(
                 sep = "&" if "?" in source_url else "?"
                 yt_jump_url = f"{source_url}{sep}t={secs}s"
 
+        # Route steps already show their example and quote in the study steps under the map,
+        # so the details panel keeps to the summary and how the idea connects, without repeating them
+        in_route = status in ("route", "done")
         details_map[n.id] = {
             "title": n.title,
             "status": status,
             "status_label": status_label,
             "minutes": n.read_minutes,
             "summary": n.summary,
-            "example": n.example,
-            "quote": n.source_quote,
+            "example": "" if in_route else n.example,
+            "quote": "" if in_route else n.source_quote,
             "location": n.source_location,
             "verified": n.quote_verified,
             "is_focus": bool(focus_node_id and n.id == focus_node_id),
@@ -439,13 +439,6 @@ def render_concept_dag_html(
     details_json = json.dumps(details_map).replace("</", "<\\/")
     edges_json = json.dumps(edges_map).replace("</", "<\\/")
 
-    upcoming = [nid for nid in path_ids if nid not in done]
-    if upcoming:
-        default_id = upcoming[0]
-    elif focus_node_id and focus_node_id in details_map:
-        default_id = focus_node_id
-    else:
-        default_id = path_ids[0] if path_ids else (extraction.nodes[0].id if extraction.nodes else "")
     is_video_js = "true" if source_type == "youtube" else "false"
     min_readable_w = min(nat_w_lr, 1020)
     canvas_h = max(240, height_px - LEGEND_H - INSPECTOR_H - 6)
@@ -463,11 +456,10 @@ def render_concept_dag_html(
     * {{ box-sizing: border-box; }}
     body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif; background: transparent; color: #0f172a; }}
     .wrap {{ border: 1px solid #e2e8f0; border-radius: 16px; background: #ffffff; overflow: hidden; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); }}
-    .legend {{ display: flex; flex-wrap: wrap; gap: 10px 16px; font-size: 13px; color: #334155; padding: 11px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; align-items: center; }}
-    .dot {{ display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }}
-    .hint-chip {{ font-size: 12px; color: #64748b; }}
+    .legend {{ display: flex; flex-wrap: wrap; gap: 10px 18px; font-size: 14.5px; color: #334155; padding: 12px 18px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; align-items: center; }}
+    .dot {{ display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 7px; vertical-align: middle; }}
     .controls {{ margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }}
-    .ctrl-btn {{ border: 1px solid #cbd5e1; background: #ffffff; color: #1e293b; border-radius: 8px; padding: 4px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all 0.15s ease; }}
+    .ctrl-btn {{ border: 1px solid #cbd5e1; background: #ffffff; color: #1e293b; border-radius: 8px; padding: 5px 12px; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: all 0.15s ease; }}
     .ctrl-btn:hover {{ background: #f1f5f9; border-color: #94a3b8; }}
     .ctrl-btn.active {{ background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; }}
     .canvas {{ width: 100%; height: {canvas_h}px; padding: 14px 12px; overflow: auto; background-color: #fcfcfd; background-image: radial-gradient(#e2e8f0 1px, transparent 1px); background-size: 20px 20px; }}
@@ -477,28 +469,28 @@ def render_concept_dag_html(
     .node-card:hover .card-bg {{ filter: brightness(0.97); }}
     .node-card.active .card-bg {{ filter: drop-shadow(0 0 8px rgba(29,78,216,0.30)); }}
     .edge-group:hover .edge-vis {{ stroke: #1d4ed8; stroke-width: 3.2; opacity: 1; }}
-    .inspector {{ padding: 14px 18px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 14px; line-height: 1.5; height: {INSPECTOR_H}px; overflow-y: auto; }}
-    .ins-head {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 7px; }}
-    .ins-title {{ font-weight: 700; font-size: 16.5px; color: #0f172a; letter-spacing: -0.01em; }}
-    .pill {{ font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #e2e8f0; color: #1e293b; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }}
+    .inspector {{ padding: 16px 20px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 16px; line-height: 1.6; height: {INSPECTOR_H}px; overflow-y: auto; }}
+    .ins-empty {{ color: #64748b; font-size: 16px; display: flex; align-items: center; gap: 10px; height: 100%; justify-content: center; text-align: center; }}
+    .ins-head {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 9px; }}
+    .ins-title {{ font-weight: 700; font-size: 19px; color: #0f172a; letter-spacing: -0.01em; }}
+    .pill {{ font-size: 13.5px; font-weight: 600; padding: 3px 11px; border-radius: 999px; background: #e2e8f0; color: #1e293b; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }}
     .pill-ok {{ background: #dcfce7; color: #166534; }}
     .pill-warn {{ background: #fef3c7; color: #92400e; }}
     .pill-path {{ background: #dbeafe; color: #1d4ed8; }}
     .pill-goal {{ background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }}
     .pill-soft {{ background: #f0fdf4; color: #166534; border: 1px dashed #4ade80; }}
-    .ins-summary {{ color: #1e293b; margin-bottom: 6px; }}
-    .ins-ex {{ background: #ffffff; border: 1px solid #e2e8f0; border-left: 3px solid #2563eb; border-radius: 0 8px 8px 0; padding: 6px 10px; margin-top: 6px; font-size: 13px; color: #334155; }}
-    .ins-meta-row {{ display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 7px; font-size: 12.5px; color: #475569; }}
+    .ins-summary {{ color: #1e293b; font-size: 17px; line-height: 1.65; margin-bottom: 8px; max-width: 900px; }}
+    .ins-ex {{ background: #ffffff; border: 1px solid #e2e8f0; border-left: 3px solid #2563eb; border-radius: 0 8px 8px 0; padding: 9px 13px; margin-top: 8px; font-size: 16px; line-height: 1.6; color: #334155; max-width: 900px; }}
+    .ins-meta-row {{ display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 9px; font-size: 15px; color: #475569; }}
     .ins-note {{ color: #475569; font-weight: 500; }}
     .ins-note-ok {{ color: #166534; }}
     .ins-note-warn {{ color: #92400e; }}
-    .ins-quote {{ color: #475569; font-style: italic; margin-top: 8px; padding-left: 10px; border-left: 3px solid #cbd5e1; font-size: 13px; }}
-    .edge-btn {{ border: 1px solid #cbd5e1; background: #ffffff; color: #1d4ed8; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }}
+    .ins-quote {{ color: #475569; font-style: italic; margin-top: 10px; padding-left: 12px; border-left: 3px solid #cbd5e1; font-size: 15.5px; line-height: 1.6; max-width: 900px; }}
+    .edge-btn {{ border: 1px solid #cbd5e1; background: #ffffff; color: #1d4ed8; border-radius: 999px; padding: 3px 12px; font-size: 14px; font-weight: 600; cursor: pointer; }}
     .edge-btn:hover {{ background: #eff6ff; }}
     @media (max-width: 560px) {{
-      .hint-chip {{ display: none; }}
-      .legend {{ font-size: 12px; gap: 6px 10px; padding: 9px 12px; }}
-      .ctrl-btn {{ padding: 3px 8px; font-size: 12px; }}
+      .legend {{ font-size: 13px; gap: 6px 10px; padding: 9px 12px; }}
+      .ctrl-btn {{ padding: 3px 8px; font-size: 12.5px; }}
       .inspector {{ padding: 12px 14px; }}
     }}
   </style>
@@ -510,7 +502,6 @@ def render_concept_dag_html(
       <span><span class="dot" style="background:#f0fdf4;border:2px solid #15803d;"></span>Known, skipped</span>
       <span><span class="dot" style="background:#f8fafc;border:2px solid #94a3b8;"></span>Not in this route</span>
       {focus_chip}
-      <span class="hint-chip">Click a box or an arrow for details</span>
       <div class="controls">
         <button id="btn-orient" class="ctrl-btn" title="Switch between left-to-right and top-to-bottom layout">Top-to-Bottom View</button>
         <button id="btn-zoom-out" class="ctrl-btn" title="Zoom out">&minus;</button>
@@ -566,6 +557,7 @@ def render_concept_dag_html(
         parts.push(`<span class="ins-note ${{tone}}">${{escHtml(d.note)}}</span>`);
       }}
       const metaRow = parts.length ? `<div class="ins-meta-row">${{parts.join("")}}</div>` : "";
+      const quoteBlock = d.quote ? `<div class="ins-quote">&ldquo;${{escHtml(d.quote)}}&rdquo;</div>` : "";
       document.getElementById("inspector").innerHTML =
         `<div class="ins-head">` +
           `<span class="ins-title">${{escHtml(d.title)}}</span>` +
@@ -574,8 +566,7 @@ def render_concept_dag_html(
           srcPill +
         `</div>` +
         `<div class="ins-summary">${{escHtml(d.summary)}}</div>` +
-        exBlock + metaRow +
-        `<div class="ins-quote">&ldquo;${{escHtml(d.quote)}}&rdquo;</div>`;
+        exBlock + metaRow + quoteBlock;
     }}
 
     function showEdge(edgeId) {{
@@ -671,7 +662,9 @@ def render_concept_dag_html(
     }});
     window.addEventListener("resize", () => {{ layoutFrame(); if (zoomMode === "auto") applySizing(); }});
     applySizing();
-    showNode({json.dumps(default_id)});
+    // Start with a short prompt instead of repeating step 1, which is shown in full under the map
+    document.getElementById("inspector").innerHTML =
+      `<div class="ins-empty">Click any box to see what the idea means and how it fits your route. Click an arrow to see why one idea comes first.</div>`;
     layoutFrame();
   </script>
 </body>
