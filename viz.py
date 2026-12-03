@@ -14,16 +14,12 @@ from models import ConceptGraphExtraction
 
 
 def _node_palette(prob: float, on_path: bool) -> tuple[str, str, str, str]:
-    """Returns (fill, border, text_color, status_label)."""
-    if prob >= MASTERY_THRESHOLD:
-        fill, border, ink, status = "#dcfce7", "#15803d", "#14532d", "Already know"
-    elif prob >= 0.40:
-        fill, border, ink, status = "#fef9c3", "#ca8a04", "#713f12", "Partial"
-    else:
-        fill, border, ink, status = "#fee2e2", "#dc2626", "#7f1d1d", "Unfamiliar"
+    """Returns (fill, border, text_color, status_label) aligned with user action."""
     if on_path:
-        border = "#1d4ed8"
-    return fill, border, ink, status
+        return "#eff6ff", "#1d4ed8", "#1e3a8a", "In your plan"
+    if prob >= MASTERY_THRESHOLD:
+        return "#dcfce7", "#15803d", "#14532d", "Already know"
+    return "#f8fafc", "#cbd5e1", "#334155", "Saved for later"
 
 
 def _compute_layers(g: nx.DiGraph) -> dict[str, int]:
@@ -107,6 +103,7 @@ def render_concept_dag_html(
         )
 
     # Build concept cards and JS metadata payload
+    node_title_by_id = {n.id: n.title for n in extraction.nodes}
     node_svgs = []
     details_map: dict[str, dict] = {}
     for n in extraction.nodes:
@@ -145,9 +142,27 @@ def render_concept_dag_html(
         # Mini progress bar at bottom of node
         bar_w = node_w - 24
         filled_w = max(4.0, bar_w * p)
-        bar_color = "#15803d" if p >= MASTERY_THRESHOLD else ("#ca8a04" if p >= 0.40 else "#dc2626")
+        if p >= MASTERY_THRESHOLD:
+            bar_color = "#15803d"
+        elif on_path:
+            bar_color = "#2563eb" if p >= 0.40 else "#d97706"
+        else:
+            bar_color = "#94a3b8"
         meta_txt = f"{pct}% familiar • {n.read_minutes} min"
         check_mark = "✓" if n.quote_verified else "!"
+
+        unmastered_parents = [
+            node_title_by_id[p_id]
+            for p_id in g.predecessors(n.id)
+            if p_id in node_title_by_id and marginals.get(p_id, 0.5) < MASTERY_THRESHOLD
+        ]
+        later_note = ""
+        if not on_path and p < MASTERY_THRESHOLD:
+            if unmastered_parents:
+                prereq_preview = ", ".join(unmastered_parents[:2])
+                later_note = f"Builds on {prereq_preview}. Finish earlier steps or raise your time budget to unlock."
+            else:
+                later_note = "Outside your current time budget. Raise the time slider to include this step."
 
         node_svgs.append(
             f'<g class="node-card" data-id="{html.escape(n.id)}" style="cursor:pointer;">'
@@ -169,12 +184,13 @@ def render_concept_dag_html(
         details_map[n.id] = {
             "title": n.title,
             "location": n.source_location,
-            "mastery": f"{pct}% ({status})",
+            "mastery": f"{pct}% familiar ({status})",
             "read_minutes": n.read_minutes,
             "summary": n.summary,
             "quote": n.source_quote,
             "verified": n.quote_verified,
             "step": step_of.get(n.id),
+            "later_note": later_note,
         }
 
     details_json = json.dumps(details_map)
@@ -209,10 +225,9 @@ def render_concept_dag_html(
 <body>
   <div class="wrap">
     <div class="legend">
-      <span><span class="dot" style="background:#dcfce7;border:2px solid #15803d;"></span>Already know (75%+)</span>
-      <span><span class="dot" style="background:#fef9c3;border:2px solid #ca8a04;"></span>Partial (40&ndash;74%)</span>
-      <span><span class="dot" style="background:#fee2e2;border:2px solid #dc2626;"></span>Unfamiliar (&lt;40%)</span>
-      <span><span class="dot" style="background:#ffffff;border:3px solid #1d4ed8;"></span><b>#1, #2...</b> Your path (start at #1)</span>
+      <span><span class="dot" style="background:#eff6ff;border:2.5px solid #1d4ed8;"></span><b>#1, #2...</b> In your plan (focus here)</span>
+      <span><span class="dot" style="background:#dcfce7;border:2px solid #15803d;"></span>Already know (skipped)</span>
+      <span><span class="dot" style="background:#f8fafc;border:2px solid #94a3b8;"></span>Saved for later (outside budget)</span>
       <span style="margin-left:auto;color:#64748b;">Hover or click any box for takeaway &amp; source</span>
     </div>
     <div class="canvas">
@@ -252,6 +267,9 @@ def render_concept_dag_html(
       const qPill = d.verified
         ? `<span class="pill pill-ok">${{locLabel}}</span>`
         : `<span class="pill pill-warn">${{warnLabel}}</span>`;
+      const laterLine = d.later_note
+        ? `<div style="margin-top:4px;font-size:12px;color:#475569;">${{escHtml(d.later_note)}}</div>`
+        : "";
       document.getElementById("inspector").innerHTML =
         `<div class="ins-head">` +
           `<span class="ins-title">${{escHtml(d.title)}}</span>` +
@@ -260,6 +278,7 @@ def render_concept_dag_html(
           qPill +
         `</div>` +
         `<div>${{escHtml(d.summary)}}</div>` +
+        laterLine +
         `<div class="ins-quote">&ldquo;${{escHtml(d.quote)}}&rdquo;</div>`;
     }}
     document.querySelectorAll(".node-card").forEach(el => {{
