@@ -25,12 +25,24 @@ export GEMINI_API_KEY="your-gemini-api-key"   # optional for built-in Sample Dem
 streamlit run app.py
 ```
 
-## Verification Tests
-
-Run the unit and $2^N$ brute-force optimality suite (tests forward/backward Bayesian updates, active EIG ranking, deterministic quote grounding, cycle breaking, SVG rendering, and 30/30 exact matches on random DAGs):
+## Commands Run for This Project
 
 ```bash
+# 1. Create environment and install dependencies
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# 2. Run full unit, Bayesian propagation, EIG, YouTube helper, and 2^N brute-force oracle checks
 python3 test_engine.py
+
+# 3. Launch the interactive Streamlit web app locally
+export GEMINI_API_KEY="your-gemini-api-key"
+export ADMIN_CODE="your-private-researcher-passcode"
+streamlit run app.py --server.port 8501
+
+# 4. Compile the ICLR 2026 Progress Report LaTeX template (after adding author prose)
+cd report && pdflatex progress_template.tex && bibtex progress_template && pdflatex progress_template.tex && pdflatex progress_template.tex
 ```
 
 ## Deploy on Streamlit Community Cloud
@@ -56,5 +68,8 @@ Per the [CS221 Impact Track Guidelines](https://stanford-cs221.github.io/autumn2
 | `viz.py` | Zero-CDN interactive SVG hierarchical DAG renderer and quote inspector | AI-assisted implementation, visually QA'd by author |
 | `study_store.py` | Anonymized participant response persistence (SQLite + optional private GitHub Gist / webhook sync) | AI-assisted implementation, verified via `test_engine.py` |
 | `app.py` | Streamlit interface, interactive calibration, guided reading path, feedback capture, Researcher Dashboard | AI-assisted implementation, iterated from user-study feedback |
-| `test_engine.py` | Unit tests and $2^N$ brute-force optimality checks | AI-assisted test suite, executed by author |
-| `.streamlit/config.toml` | Streamlit theme and upload limit configuration | AI-assisted config |
+| `test_engine.py` | Unit tests, YouTube helper checks, SQLite round-trip, and $2^N$ brute-force optimality checks | AI-assisted test suite, executed by author |
+| `run.sh` | Local startup script loading `.env.local` and launching Streamlit on port 8501 | AI-assisted shell helper, run by author |
+| `requirements.txt` | Python package dependency list | AI-assisted config, verified by author |
+| `.streamlit/config.toml` | Streamlit theme and 50 MB upload limit configuration | AI-assisted config |
+| `report/progress_template.tex` & `report/references.bib` | Official ICLR 2026 LaTeX formatting scaffold (zero AI prose), verified BibTeX citations, and prototype screenshots (`report/figures/`) | AI-assisted LaTeX formatting & citation lookup; all report prose written by author |
