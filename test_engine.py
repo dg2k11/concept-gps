@@ -131,6 +131,21 @@ def main() -> None:
         f"{m_fail_pf['base_rate_neglect']:.3f} < {m_base['base_rate_neglect']:.3f} < {m_pass_pf['base_rate_neglect']:.3f})."
     )
 
+    # 4b. The "probably know" guess runs backward (you know X, so you know what X builds on), never forward
+    shaky = {n.id: "Shaky" for n in ext.nodes}
+    m_tap_basic = compute_exact_marginals(ext, {**shaky, "inside_vs_outside_view": "Know it"}, {})
+    assert m_tap_basic["base_rate_neglect"] < MASTERY_THRESHOLD, "Knowing a basic idea should not mark a later idea as known"
+    m_tap_later = compute_exact_marginals(ext, {**shaky, "planning_fallacy": "Know it"}, {})
+    for basic in ("inside_vs_outside_view", "anchoring", "base_rate_neglect"):
+        assert m_tap_later[basic] >= MASTERY_THRESHOLD, f"Knowing The Planning Fallacy should suggest {basic} is known"
+    later_hits, prereq_hits, prereq_total, answer_hits, taps = _probably_known_sweep()
+    assert later_hits == 0 and answer_hits == 0, "A tap or a right answer should never mark a later idea as known"
+    assert prereq_hits / prereq_total >= 0.75, f"Too few basics inferred: {prereq_hits}/{prereq_total}"
+    print(
+        f"[PASS] Probably-known guesses run backward on 120 random maps: 0 of {taps:,} taps and 0 of {taps:,} right "
+        f"answers marked a later idea as known; {100.0 * prereq_hits / prereq_total:.1f}% of direct prerequisites inferred."
+    )
+
     # 5. Active Information Gain ranking
     w = goal_weights(ext, "Core thesis fast")
     recs = rank_diagnostic_questions(ext, {n.id: "Shaky" for n in ext.nodes}, {}, w)
@@ -197,13 +212,15 @@ def main() -> None:
     assert "% familiar" not in html_route and "% known" not in html_route, "Cards should not show raw percentages"
     assert "Top-to-Bottom View" in html_route and recommended_iframe_height(ext) >= 520
 
-    # Done overlay, explicit vs. inferred known states
+    # Done overlay, explicit vs. inferred known states. Knowing The Planning Fallacy suggests the
+    # reader knows the basics it builds on, which show as "probably known".
     m_known_mix = compute_exact_marginals(
-        ext, {**{n.id: "Shaky" for n in ext.nodes}, "inside_vs_outside_view": "Know it"}, {}
+        ext, {**{n.id: "Shaky" for n in ext.nodes}, "planning_fallacy": "Know it"}, {}
     )
     inferred_ids = {
-        nid for nid, p in m_known_mix.items() if p >= MASTERY_THRESHOLD and nid != "inside_vs_outside_view"
+        nid for nid, p in m_known_mix.items() if p >= MASTERY_THRESHOLD and nid != "planning_fallacy"
     }
+    assert inferred_ids, "Knowing a later idea should mark some of its basics as probably known"
     plan_mix = plan_reading_path(ext, m_known_mix, w_friendly, budget_minutes=10)
     html_mix = render_concept_dag_html(
         ext,
@@ -213,8 +230,7 @@ def main() -> None:
         inferred_known_ids=inferred_ids,
     )
     assert "Known \u00b7 skipped" in html_mix and "Done \u00b7" in html_mix
-    if inferred_ids:
-        assert "Probably known \u00b7 skipped" in html_mix
+    assert "Probably known \u00b7 skipped" in html_mix and "which builds on this" in html_mix
     notes_md = build_study_notes_markdown(
         ext, plan_demo.ordered_ids, "Get the big picture fast", plan_demo.total_minutes, done_ids={plan_demo.ordered_ids[0]}
     )
@@ -297,7 +313,18 @@ def main() -> None:
         csv_text = study_store.responses_to_csv(loaded)
         assert "TestUser-1" in csv_text and "Prerequisite chain" in csv_text
     study_store.DB_PATH = orig_db
-    print("[PASS] Study storage SQLite save/load/CSV export verified cleanly.")
+    # With no backup settings the researcher is told plainly that backup is off
+    import os
+
+    saved_backup_env = {k: os.environ.pop(k, None) for k in ("STUDY_GIST_ID", "STUDY_GH_TOKEN")}
+    try:
+        status = study_store.backup_status(None)
+        assert status["state"] == "off" and "STUDY_GH_TOKEN" in status["detail"], status
+    finally:
+        for k, v in saved_backup_env.items():
+            if v is not None:
+                os.environ[k] = v
+    print("[PASS] Study storage SQLite save/load/CSV export verified cleanly; backup-off status reported.")
 
     # 10. Input routing and friendly ingest errors
     assert pick_source("notes.pdf", "https://example.com", "some text") == ("pdf", "notes.pdf")
@@ -343,6 +370,52 @@ def main() -> None:
 
     # 11. Full user journey in Streamlit's headless AppTest with the AI and network calls stubbed out
     run_app_journey(root, text_pdf)
+
+
+def _probably_known_sweep(n_maps: int = 120, seed: int = 221) -> tuple[int, int, int, int, int]:
+    """Taps (and separately answers right) every idea of random maps, one at a time.
+
+    Returns (taps that marked a later idea as known, direct prerequisites marked as known,
+    direct prerequisites in total, right answers that marked a later idea as known, taps).
+    """
+    rng = random.Random(seed)
+    later_hits = prereq_hits = prereq_total = answer_hits = taps = 0
+    for _ in range(n_maps):
+        n = rng.randint(6, 11)
+        nodes = [
+            ConceptNode(
+                id=f"c{i}", title=f"C{i}", summary="s", example="e", read_minutes=rng.randint(1, 5),
+                importance=round(rng.uniform(0.2, 1.0), 2), source_location="p", source_quote="q",
+            )
+            for i in range(n)
+        ]
+        edges = [
+            PrereqEdge(source=f"c{i}", target=f"c{j}", reason="r", confidence=0.8)
+            for i in range(n)
+            for j in range(i + 1, n)
+            if rng.random() < 0.30
+        ]
+        questions = [
+            DiagnosticQuestion(
+                id=f"q{i}", concept_id=f"c{i}", question="?", options=list("abcd"), correct_index=0, explanation="x"
+            )
+            for i in range(n)
+        ]
+        rand_ext = ConceptGraphExtraction(doc_title="T", doc_thesis="t", nodes=nodes, edges=edges, questions=questions)
+        g = build_nx_dag(rand_ext)
+        shaky = {node.id: "Shaky" for node in nodes}
+        for node in nodes:
+            later = nx.descendants(g, node.id)
+            parents = set(g.predecessors(node.id))
+            m_tap = compute_exact_marginals(rand_ext, {**shaky, node.id: "Know it"}, {})
+            guessed = {x for x, p in m_tap.items() if p >= MASTERY_THRESHOLD and x != node.id}
+            later_hits += bool(guessed & later)
+            prereq_hits += len(guessed & parents)
+            prereq_total += len(parents)
+            m_quiz = compute_exact_marginals(rand_ext, shaky, {f"q{node.id[1:]}": True})
+            answer_hits += bool({x for x, p in m_quiz.items() if p >= MASTERY_THRESHOLD} & later)
+            taps += 1
+    return later_hits, prereq_hits, prereq_total, answer_hits, taps
 
 
 def _make_pdf(pages: list[str]) -> bytes:
@@ -573,25 +646,31 @@ def run_app_journey(root: Path, text_pdf: bytes) -> None:
         at.session_state["goal_key"] = "big"
         ok(at.run())
         known_key = f"known_pills_{at.session_state['doc_seq']}"
+        # Knowing a basic idea never marks the ideas built on it as known
         at.session_state[known_key] = ["inside_vs_outside_view"]
         ok(at.run())
-        assert "probably know" in texts(at.markdown)
+        assert "probably know" not in texts(at.markdown), "A basic idea alone should not mark later ideas as known"
+        # Knowing a later idea suggests the reader knows the basics it builds on
+        at.session_state[known_key] = ["planning_fallacy"]
+        ok(at.run())
+        assert "you probably know what it builds on" in texts(at.markdown)
         route_keys = {b.key for b in at.button if b.key and b.key.startswith("btn_done_")}
         assert route_keys, "Route should still have steps"
-        assert "btn_done_inside_vs_outside_view" not in route_keys, "A known idea should leave the route"
-        assert "btn_done_base_rate_neglect" not in route_keys, "A probably-known idea should leave the route"
+        assert "btn_done_planning_fallacy" not in route_keys, "A known idea should leave the route"
+        assert "btn_done_base_rate_neglect" not in route_keys, "A probably-known basic should leave the route"
         at.button(key="addback_base_rate_neglect").click()
         ok(at.run())
         assert at.session_state["self_ratings"]["base_rate_neglect"] == "New to me"
-        assert at.session_state["self_ratings"]["inside_vs_outside_view"] == "Know it"
+        assert at.session_state["self_ratings"]["planning_fallacy"] == "Know it"
+        assert "btn_done_base_rate_neglect" in {b.key for b in at.button if b.key}, "Keep should put it back"
         # A round trip to the landing page keeps the plan: goal, time, and ideas marked as known
         budget_before = at.slider(key="budget_minutes").value
         new_document(at)
         at.button(key="back_to_map").click()
         ok(at.run())
-        assert at.session_state[known_key] == ["inside_vs_outside_view"], at.session_state[known_key]
+        assert at.session_state[known_key] == ["planning_fallacy"], at.session_state[known_key]
         assert at.session_state["goal_key"] == "big" and at.slider(key="budget_minutes").value == budget_before
-        assert at.session_state["self_ratings"]["inside_vs_outside_view"] == "Know it"
+        assert at.session_state["self_ratings"]["planning_fallacy"] == "Know it"
         at.button(key="clear_known").click()
         ok(at.run())
         assert at.session_state[known_key] == [] and at.session_state["added_back_ids"] == []
@@ -605,6 +684,10 @@ def run_app_journey(root: Path, text_pdf: bytes) -> None:
         at.button(key=f"check_{qid}").click()
         ok(at.run())
         assert at.session_state["quiz_answers"][qid] is True and "Correct." in texts(at.success)
+        # A right answer skips that one idea, and only that idea
+        assert "so your route skips it" in texts(at.success)
+        assert f"btn_done_{question.concept_id}" not in {b.key for b in at.button if b.key}
+        assert "probably know" not in texts(at.markdown), "A right answer should not mark the ideas built on it as known"
         # Mark every idea as known, so whatever question comes next is about a "known" idea
         at.session_state[known_key] = [n.id for n in load_demo_graph()[0].nodes]
         ok(at.run())
@@ -675,8 +758,9 @@ def run_app_journey(root: Path, text_pdf: bytes) -> None:
     print(
         "[PASS] Full journey verified: empty form hint, PDF upload + Build, article link, PDF link, YouTube link, "
         "pasted text with own title, PDF beats link, scanned PDF, blocked site, bad link, resume after interruption, "
-        "back to map, sample, goal and time hints, focus target, skip + probably-know + keep + clear, plan kept after "
-        "a trip to the landing page, empty route when everything is known, quick check with gap caught, "
+        "back to map, sample, goal and time hints, focus target, skip + backward probably-know + keep + clear, plan kept "
+        "after a trip to the landing page, empty route when everything is known, quick check (a right answer skips only "
+        "that idea) with gap caught, "
         "done/undo/already knew/finish/keep going, feedback consent and save."
     )
 

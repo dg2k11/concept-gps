@@ -21,7 +21,7 @@
   Deepti Gupta (\texttt{dgupta13}) \\
   Stanford University, CS221 Autumn 2026 --- Impact Track (Solo Project) \\
   \texttt{Code: https://github.com/dg2k11/concept-gps} \\
-  \texttt{Live App: <insert-your-streamlit-app-url>}
+  \texttt{Live App: https://conceptgps.streamlit.app}
 }
 
 \begin{document}
@@ -109,15 +109,18 @@ Textbook / MOOC PRL \citep{wang2016using,pan2017prerequisite} & Offline prerequi
 \subsection{Noisy-AND Bayesian Network for Mastery Tracking}
 % TODO(Deepti): Explain latent binary mastery states M_v in {0, 1}, root prior 0.50,
 % mastery threshold tau = 0.75, why self-ratings and BKT-style quiz noise are
-% modeled separately from the structural CPT (avoiding deep-chain decay when all
-% nodes are known while preserving forward damping and backward explaining-away),
-% and exact 2^N inference (N <= 15, <20 ms in NumPy) with Gibbs fallback (N > 15).
+% modeled separately from the structural CPT, why P(known | all prerequisites known)
+% = 0.60 stays below tau (knowing the basics makes an idea learnable, not known) while
+% the 0.05 damping makes a known idea strong evidence that its prerequisites are known
+% (the "probably know" guess runs backward, never forward; the first settings, 0.85 and
+% 0.40, guessed forward and were changed after end-to-end testing), and exact 2^N
+% inference (N <= 15, <20 ms in NumPy) with Gibbs fallback (N > 15).
 For each concept $v$ with prerequisite parents $\mathrm{Pa}(v)$ and $k = \sum_{u \in \mathrm{Pa}(v)} (1 - M_u)$ unmastered parents, the structural conditional probability table is:
 \begin{equation}
-  P(M_v = 1 \mid M_{\mathrm{Pa}(v)}) = \mathrm{clip}\!\left(0.85 \cdot 0.40^{k},\; 0.01,\; 0.99\right), \qquad P(M_v = 1 \mid \varnothing) = 0.50.
+  P(M_v = 1 \mid M_{\mathrm{Pa}(v)}) = \mathrm{clip}\!\left(0.60 \cdot 0.05^{k},\; 0.01,\; 0.99\right), \qquad P(M_v = 1 \mid \varnothing) = 0.50.
   \label{eq:noisy-and}
 \end{equation}
-Self-ratings (\textit{New to me}: $(0.10, 0.85)$, \textit{Shaky}: $(0.50, 0.50)$, \textit{Know it}: $(0.85, 0.15)$) and four-option diagnostic quiz answers ($\mathrm{slip} = 0.08$, $\mathrm{guess} = 0.25$) act as conditionally independent likelihood factors given $M_v$.
+Self-ratings (\textit{New to me}: $(0.10, 0.85)$, \textit{Shaky}: $(0.50, 0.50)$), taps on ideas the reader already knows ($(0.999, 0.001)$), and four-option diagnostic quiz answers ($\mathrm{slip} = 0.08$, $\mathrm{guess} = 0.25$) act as conditionally independent likelihood factors given $M_v$.
 
 \subsection{Active Expected Information Gain Quiz Selection}
 % TODO(Deepti): Explain how Step B chooses the next single diagnostic MCQ maximizing
@@ -156,8 +159,9 @@ Component & Verification Check & Observed Result \\
 \midrule
 DAG Extraction (Text) & \texttt{gemini-2.5-flash} (\texttt{thinking\_budget=0}) & 5.88\,s latency; 8/8 verbatim quotes verified \\
 DAG Extraction (Video) & 19-min YouTube lecture (\texttt{aircAruvnKk}) & 13.18--16.76\,s; 9 nodes, 9/9 timestamps verified \\
-Bayes Net Propagation & Forward damping / backward quiz update & Forward: 0.394 vs.\ 0.773; Backward: $0.466 < 0.595 < 0.699$ \\
-Active Quiz Selector & Exact EIG on sample 8-node DAG & Top pick \texttt{q1}: 0.7339 weighted bits (reach = 5) \\
+Bayes Net Propagation & Forward damping / backward quiz update & Forward: 0.090 vs.\ 0.599; Backward: $0.252 < 0.315 < 0.446$ \\
+Probably-Known Direction & 1,030 single taps and 1,030 right answers on 120 random DAGs & 0 later ideas marked known; 80.5\% of direct prerequisites inferred \\
+Active Quiz Selector & Exact EIG on sample 8-node DAG & Top pick \texttt{q1}: 0.8512 weighted bits (reach = 5) \\
 Branch-and-Bound & 30 random DAGs vs.\ $2^N$ brute-force oracle & 30/30 exact optimal matches; 0 prerequisite violations \\
 \bottomrule
 \end{tabular}
@@ -166,7 +170,7 @@ Branch-and-Bound & 30 random DAGs vs.\ $2^N$ brute-force oracle & 30/30 exact op
 \begin{figure}[htbp]
   \centering
   \fbox{\includegraphics[width=0.92\linewidth]{figures/fig1_concept_map.png}}
-  \caption{TODO(Deepti): Write caption describing the live ConceptGPS workspace: the Plan your route card (goal, time, and tap-to-skip ideas, including the note that the reader probably knows an idea inferred from its prerequisites), the route summary comparing reading everything with the personalized route, and the interactive map showing route steps, known and probably known ideas, and the details panel.}
+  \caption{TODO(Deepti): Write caption describing the live ConceptGPS workspace: the Plan your route card (goal, time, and tap-to-skip ideas, including the note that the reader probably knows the basics of an idea they marked as known), the route summary comparing reading everything with the personalized route, and the interactive map showing route steps, known and probably known ideas, and the details panel.}
   \label{fig:concept-map}
 \end{figure}
 
@@ -272,7 +276,7 @@ Usefulness / Clarity / Would use again & \texttt{<U>/5} \,/\, \texttt{<C>/5} \,/
 % - GitHub Repository (public): https://github.com/dg2k11/concept-gps
 %   (includes README setup instructions, exact commands run, and per-file
 %   AI-generated vs. human-written breakdown).
-% - Deployed Working App: <insert-your-streamlit-app-url>
+% - Deployed Working App: https://conceptgps.streamlit.app
 % - Study Data / Sample Archive: Link to anonymized exported CSV (or repo
 %   `report/` + sample fixture), noting zero document text or PII is included.
 

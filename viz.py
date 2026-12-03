@@ -25,6 +25,16 @@ STATUS_STYLE = {
 }
 
 
+def join_titles(titles: list[str]) -> str:
+    """Joins titles the way a person would say them: "A", "A and B", "A, B, and C"."""
+    titles = [t for t in titles if t]
+    if len(titles) <= 1:
+        return "".join(titles)
+    if len(titles) == 2:
+        return f"{titles[0]} and {titles[1]}"
+    return ", ".join(titles[:-1]) + f", and {titles[-1]}"
+
+
 def node_status(
     nid: str,
     prob: float,
@@ -379,13 +389,20 @@ def render_concept_dag_html(
             note = "You know this already, so your route skips it."
         elif status == "probably_known":
             status_label = "Probably known \u00b7 skipped"
-            known_parents = [
-                node_title_by_id[p]
-                for p in g.predecessors(n.id)
-                if p in node_title_by_id and marginals.get(p, 0.5) >= MASTERY_THRESHOLD
-            ]
-            basis = ", ".join(known_parents[:2]) if known_parents else "the ideas it builds on"
-            note = f"You know {basis}, so you probably know this too. You can add it back in step 1."
+            # The guess runs backward: knowing an idea that builds on this one suggests you know this one too
+            known_later = sorted(
+                (d for d in nx.descendants(g, n.id) if d in node_title_by_id and status_of.get(d) == "known"),
+                key=lambda d: (layers.get(d, 0), node_title_by_id[d]),
+            )
+            if known_later:
+                shown = [node_title_by_id[d] for d in known_later[:2]]
+                verb = "builds" if len(shown) == 1 else "build"
+                note = (
+                    f"You know {join_titles(shown)}, which {verb} on this, so you probably know it too. "
+                    "You can add it back in step 1."
+                )
+            else:
+                note = "What you told us suggests you know this already. You can add it back in step 1."
         elif n.id in not_needed_ids:
             status_label = "Not in this route"
             note = f"Not needed to understand {node_title_by_id.get(focus_node_id, 'your goal')}."

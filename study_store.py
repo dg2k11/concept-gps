@@ -17,6 +17,10 @@ from typing import Any
 import requests
 
 DB_PATH = Path(__file__).parent / "study_responses.db"
+GIST_FILE = "conceptgps_study_responses.json"
+
+# Result of the most recent attempt to copy a response to the backup Gist (shown to the researcher)
+LAST_BACKUP: dict[str, Any] = {}
 
 CSV_FIELDS = [
     "submitted_at_utc",
@@ -90,7 +94,7 @@ def _sync_to_github_gist(all_rows: list[dict[str, Any]], gist_id: str, token: st
             },
             json={
                 "files": {
-                    "conceptgps_study_responses.json": {
+                    GIST_FILE: {
                         "content": json.dumps(all_rows, indent=2)
                     }
                 }
@@ -102,26 +106,65 @@ def _sync_to_github_gist(all_rows: list[dict[str, Any]], gist_id: str, token: st
         return False
 
 
+def _gist_headers(token: str) -> dict[str, str]:
+    headers = {"Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 def _load_from_github_gist(gist_id: str, token: str) -> list[dict[str, Any]]:
-    if not gist_id or not token:
+    # A secret Gist can be read with its ID alone; writing to it needs the token
+    if not gist_id:
         return []
     try:
-        resp = requests.get(
-            f"https://api.github.com/gists/{gist_id}",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-            },
-            timeout=8,
-        )
+        resp = requests.get(f"https://api.github.com/gists/{gist_id}", headers=_gist_headers(token), timeout=8)
         if resp.status_code != 200:
             return []
         files = resp.json().get("files", {})
-        raw = files.get("conceptgps_study_responses.json", {}).get("content", "[]")
+        raw = files.get(GIST_FILE, {}).get("content", "[]")
         data = json.loads(raw)
         return data if isinstance(data, list) else []
     except Exception:
         return []
+
+
+def backup_status(st_secrets: Any = None) -> dict[str, Any]:
+    """Tells the researcher whether responses are being copied somewhere that survives app restarts."""
+    gist_id = _secret_or_env("STUDY_GIST_ID", st_secrets)
+    token = _secret_or_env("STUDY_GH_TOKEN", st_secrets)
+    webhook = _secret_or_env("STUDY_WEBHOOK_URL", st_secrets)
+    status: dict[str, Any] = {"state": "off", "detail": "", "backup_rows": 0, "webhook": bool(webhook)}
+    if not gist_id or not token:
+        missing = " and ".join(name for name, val in (("STUDY_GIST_ID", gist_id), ("STUDY_GH_TOKEN", token)) if not val)
+        status["detail"] = f"{missing} not set"
+        return status
+    try:
+        resp = requests.get(f"https://api.github.com/gists/{gist_id}", headers=_gist_headers(token), timeout=8)
+    except Exception as exc:
+        status.update(state="error", detail=f"couldn't reach GitHub ({type(exc).__name__})")
+        return status
+    if resp.status_code in (401, 403):
+        status.update(state="error", detail=f"GitHub rejected the token (HTTP {resp.status_code})")
+        return status
+    if resp.status_code == 404:
+        status.update(state="error", detail="GitHub can't find that Gist (check STUDY_GIST_ID)")
+        return status
+    if resp.status_code != 200:
+        status.update(state="error", detail=f"GitHub returned HTTP {resp.status_code}")
+        return status
+    scopes = resp.headers.get("X-OAuth-Scopes")
+    if scopes is not None and "gist" not in [s.strip() for s in scopes.split(",")]:
+        status.update(state="error", detail="the token can read but not write Gists (add the gist scope)")
+        return status
+    try:
+        raw = resp.json().get("files", {}).get(GIST_FILE, {}).get("content", "[]")
+        rows = json.loads(raw)
+        status["backup_rows"] = len(rows) if isinstance(rows, list) else 0
+    except Exception:
+        status["backup_rows"] = 0
+    status["state"] = "on"
+    return status
 
 
 def _post_webhook(row: dict[str, Any], webhook_url: str) -> bool:
@@ -171,6 +214,8 @@ def save_response(row: dict[str, Any], st_secrets: Any = None) -> tuple[int, dic
 
     gist_ok = _sync_to_github_gist(merged, gist_id, gh_token)
     hook_ok = _post_webhook(clean_row, webhook_url)
+    if gist_id and gh_token:
+        LAST_BACKUP.update(ok=gist_ok, at=clean_row["submitted_at_utc"])
     return row_id, {"sqlite": True, "github_gist": gist_ok, "webhook": hook_ok}
 
 

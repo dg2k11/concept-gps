@@ -20,14 +20,18 @@ from models import ConceptGraphExtraction, ConceptNode, DiagnosticQuestion
 
 # Generative Bayes Net parameters (Noisy-AND prerequisite model)
 ROOT_PRIOR = 0.50          # Uninformative prior for root concepts before evidence
-CHILD_ALL_PARENTS_OK = 0.85  # P(M_v = 1 | all prerequisites mastered)
-PREREQ_DAMPING = 0.40      # Multiplicative damping per missing prerequisite
+# Knowing an idea's basics makes it learnable, not known, so this stays well below the
+# mastery threshold: knowing the prerequisites never marks a later idea as known by itself.
+CHILD_ALL_PARENTS_OK = 0.60  # P(M_v = 1 | all prerequisites mastered)
+# Without its basics an idea is rarely known, so knowing an idea is strong evidence that
+# its prerequisites are known too (the backward "you probably know what it builds on" guess).
+PREREQ_DAMPING = 0.05      # Multiplicative damping per missing prerequisite
 
 # Noisy observation likelihoods for user self-ratings: (P(rating | M=1), P(rating | M=0))
 RATING_LIKELIHOOD = {
     "New to me": (0.10, 0.85),
     "Shaky": (0.50, 0.50),     # Neutral observation (no directional shift)
-    "Know it": (0.85, 0.15),
+    "Know it": (0.999, 0.001),  # A tap on an idea the reader already knows: near-certain evidence
 }
 
 # Standard BKT / MCQ observation noise parameters (4 choices)

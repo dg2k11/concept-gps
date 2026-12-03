@@ -39,7 +39,7 @@ from ingest import (
     pick_source,
     timestamp_to_seconds,
 )
-from study_store import load_all_responses, responses_to_csv, save_response
+from study_store import LAST_BACKUP, backup_status, load_all_responses, responses_to_csv, save_response
 from ui_theme import (
     APP_CSS,
     doc_header_html,
@@ -53,7 +53,7 @@ from ui_theme import (
     step_header_html,
     topbar_html,
 )
-from viz import build_study_notes_markdown, recommended_iframe_height, render_concept_dag_html
+from viz import build_study_notes_markdown, join_titles, recommended_iframe_height, render_concept_dag_html
 
 st.set_page_config(
     page_title="ConceptGPS · Learn any document in the right order",
@@ -226,6 +226,16 @@ def _keep_going() -> None:
     ss.goal_key = "all"
 
 
+def _quiz_known_ids(ext) -> set[str]:
+    """Ideas the reader answered right, with no missed question on the same idea."""
+    right: set[str] = set()
+    wrong: set[str] = set()
+    for q in ext.questions:
+        if q.id in ss.quiz_answers:
+            (right if ss.quiz_answers[q.id] else wrong).add(q.concept_id)
+    return right - wrong
+
+
 def _check_answer(qid: str, choice_key: str) -> None:
     ext = ss.extraction
     question = next((q for q in ext.questions if q.id == qid), None)
@@ -242,9 +252,13 @@ def _check_answer(qid: str, choice_key: str) -> None:
         ss.gaps_caught = int(ss.gaps_caught) + 1
         message = f"{question.explanation} We put {title} back in your route so you can review it."
     elif is_right:
-        updated = compute_exact_marginals(ext, ss.self_ratings, ss.quiz_answers)
-        if updated.get(question.concept_id, 0.0) >= MASTERY_THRESHOLD:
-            message = f"{question.explanation} You clearly know {title}, so your route skips it."
+        # A right answer skips that one idea. It never marks the ideas built on it as known.
+        if question.concept_id in ss.added_back_ids:
+            message = f"{question.explanation} {title} stays in your route because you chose to keep it."
+        elif question.concept_id in _quiz_known_ids(ext):
+            message = f"{question.explanation} You know {title}, so your route skips it."
+        else:
+            message = f"{question.explanation} {title} stays in your route because you missed another question on it."
     else:
         message = f"{question.explanation} {title} stays in your route."
     ss.last_feedback = (is_right, message)
@@ -785,8 +799,10 @@ def render_workspace() -> None:
             for n in ext.nodes
         }
         ss.self_ratings = ratings
+        quiz_known = _quiz_known_ids(ext)
         marginals = dict(compute_exact_marginals(ext, ratings, ss.quiz_answers))
-        for nid in known_set:
+        # Ideas the reader tapped or answered right are skipped; ideas they chose to keep stay in
+        for nid in known_set | quiz_known:
             marginals[nid] = max(marginals[nid], 0.99)
         for nid in added_back:
             marginals[nid] = min(marginals[nid], 0.5)
@@ -890,7 +906,6 @@ def render_workspace() -> None:
                     args=(min(slider_max, rec),),
                 )
 
-        quiz_known = {q.concept_id for q in ext.questions if ss.quiz_answers.get(q.id) is True}
         evidence = known_set | quiz_known
         inferred = [
             nid
@@ -898,13 +913,24 @@ def render_workspace() -> None:
             if nid not in path_set and marginals.get(nid, 0.5) >= MASTERY_THRESHOLD and nid not in evidence
         ]
         if inferred:
-            names = ", ".join(title_of(nid) for nid in inferred)
+            # The guess runs backward: an idea you know suggests you know the basics it builds on
+            inferred_set = set(inferred)
+            sources = [nid for nid in topo_ids if nid in evidence and nx.ancestors(g, nid) & inferred_set]
+            names = html.escape(join_titles([title_of(nid) for nid in inferred]))
             pronoun = "it" if len(inferred) == 1 else "them"
-            st.markdown(
-                f'<div class="cg-infer">Since you know the ideas they build on, you probably know '
-                f"<b>{html.escape(names)}</b> too, so your route skips {pronoun}. Not sure? Keep {pronoun} in.</div>",
-                unsafe_allow_html=True,
-            )
+            if sources:
+                shown = [title_of(nid) for nid in sources[:2]]
+                verb = "it builds" if len(shown) == 1 else "they build"
+                note = (
+                    f"Since you know <b>{html.escape(join_titles(shown))}</b>, you probably know what {verb} on: "
+                    f"<b>{names}</b>. Your route skips {pronoun}. Not sure? Keep {pronoun} in."
+                )
+            else:
+                note = (
+                    f"From what you told us, you probably know <b>{names}</b> too, so your route skips {pronoun}. "
+                    f"Not sure? Keep {pronoun} in."
+                )
+            st.markdown(f'<div class="cg-infer">{note}</div>', unsafe_allow_html=True)
         if inferred or known_set:
             with st.container(horizontal=True, gap="small", vertical_alignment="center"):
                 for nid in inferred[:4]:
@@ -1139,8 +1165,32 @@ def _render_researcher_view() -> None:
         secrets_obj = None
 
     all_rows = load_all_responses(st_secrets=secrets_obj, include_remote=True)
+    server_rows = load_all_responses(st_secrets=secrets_obj, include_remote=False)
     if st.button("Refresh Responses"):
         st.rerun()
+
+    # Say plainly whether responses survive a restart. Streamlit Cloud clears the server copy on a
+    # reboot, a long idle sleep, or a redeploy, so the Gist backup is the only copy that lasts.
+    backup = backup_status(secrets_obj)
+    if backup["state"] == "on":
+        st.success(
+            f"Backup is on: {backup['backup_rows']} responses are saved in your private GitHub Gist, "
+            "so they survive app restarts."
+        )
+        if LAST_BACKUP and not LAST_BACKUP.get("ok", True):
+            st.error(
+                f"The response saved at {LAST_BACKUP.get('at', '?')} didn't reach the backup. "
+                "Check that the token can write Gists, then download the CSV below."
+            )
+    else:
+        reason = backup["detail"] or "not set up"
+        held = f"The {len(server_rows)} responses below live" if server_rows else "Responses saved here live"
+        st.warning(
+            f"Backup is off ({reason}). {held} only on this server and "
+            "disappear when the app restarts (a reboot, a long idle sleep, or a redeploy). Download the CSV "
+            "after every session. To keep them safe, add `STUDY_GIST_ID` and `STUDY_GH_TOKEN` (a GitHub token "
+            "that can write Gists) under Manage app → Settings → Secrets."
+        )
 
     if not all_rows:
         st.info("No participant submissions yet. Share your public app link (without `?admin=1`) and check back here.")

@@ -3,14 +3,14 @@
 **Stanford CS221 (Autumn 2026) — Impact Track Final Project**  
 **Author:** Deepti Gupta (`dgupta13`)  
 **Repository:** https://github.com/dg2k11/concept-gps  
-**Live App:** `<update after Streamlit Community Cloud deploy>`
+**Live App:** https://conceptgps.streamlit.app
 
 ## What ConceptGPS Does
 
 ConceptGPS turns a PDF (chapters or full books up to 400 pages / 50 MB), public article URL, public YouTube video URL, or pasted text into an interactive, source-verified **Prerequisite Concept Map** with:
 
 1. **Source-Grounded Concept DAG (`graph_builder.py`, `ingest.py`):** Extracts 8–11 atomic concepts and directed prerequisite links using Gemini structured outputs (`gemini-2.5-flash` default). For PDFs, web pages, and pasted text, checks every verbatim quote deterministically against the raw document; for public YouTube videos, uses Gemini native video understanding to extract timestamped concepts, spoken quotes, and clickable YouTube jump links. Guarantees an acyclic graph by dropping the weakest back-edge in any cycle.
-2. **Exact Bayesian Network Mastery Tracking (`cs221_engine.py`):** Models prerequisite dependencies with a Noisy-AND conditional probability table, user self-ratings as noisy evidence, and MCQ quiz answers with a BKT slip/guess likelihood. Exact $2^N$ inference ($N \le 15$, with Markov-blanket Gibbs sampling fallback) handles both forward damping and backward diagnostic propagation.
+2. **Exact Bayesian Network Mastery Tracking (`cs221_engine.py`):** Models prerequisite dependencies with a Noisy-AND conditional probability table (`0.60 · 0.05^k`, where `k` counts unmastered prerequisites), taps on known ideas as near-certain evidence, self-ratings as noisy evidence, and MCQ quiz answers with a BKT slip/guess likelihood. Exact $2^N$ inference ($N \le 15$, with Markov-blanket Gibbs sampling fallback) handles both forward damping and backward diagnostic propagation. Knowing the basics makes an idea learnable but never marks it as known, while knowing an idea makes its prerequisites "probably known" (checked on 1,030 taps over 120 random maps in `test_engine.py`).
 3. **Active Information-Gain Quiz Selection (`cs221_engine.py`):** Ranks unanswered diagnostic questions by exact relevance-weighted Expected Information Gain across the entire DAG.
 4. **Budgeted Prerequisite-Closed Reading Path (`cs221_engine.py`):** Runs Branch-and-Bound search with an admissible fractional-knapsack upper bound to maximize expected learning gain inside the reader's time budget with zero skipped prerequisites. Three goals (Big picture, Learn it all, One idea) set the concept weights and a suggested time, and the app compares the route with reading everything.
 5. **Guided, Zero-CDN Interface & Built-In Study Capture (`app.py`, `ui_theme.py`, `viz.py`, `study_store.py`):** Opens on a landing page with one obvious place to start (drop a PDF, paste an article, PDF, or YouTube link, paste text, or try the sample) and a single **Build my map** button for all of them (a PDF wins over a link, and a link wins over pasted text). Builds are queued and cached for the session, so clicking Build twice or interrupting a build picks up where it left off instead of failing, and every failure (scanned or locked PDF, a site that blocks apps, a page without readable text, a busy AI service) shows a plain next step. The app then walks the reader through three numbered steps: plan your route (goal, time, and tap-to-skip ideas, with Bayesian "probably known" inferences the reader can undo), see the route on an interactive SVG map with clickable boxes and arrows, and study step by step with progress, Undo, and downloadable notes. Plan settings survive a trip back to the landing page. Captures anonymized participant study submissions (with voluntary CS194H-style consent, flexible Minutes/Hours baseline estimates up to 500h, and zero login) into SQLite plus optional private GitHub Gist / webhook backup, and keeps all responses hidden from participants inside a private `?admin=1` Researcher Dashboard protected by a server-side `ADMIN_CODE` secret with 1-click CSV export.
@@ -52,8 +52,19 @@ cd report && pdflatex final_template.tex && bibtex final_template && pdflatex fi
    ```toml
    GEMINI_API_KEY = "your-gemini-api-key"
    ADMIN_CODE = "your-private-researcher-passcode"
+   STUDY_GIST_ID = "id-of-a-private-gist-you-own"
+   STUDY_GH_TOKEN = "github-token-that-can-write-gists"
    ```
 3. Click **Deploy**. View collected study responses privately at `<your-app-url>/?admin=1`.
+
+## Keep Study Responses Safe
+
+Streamlit Community Cloud keeps files on the app's server only until the app restarts (a reboot, a long idle sleep, a dependency change, or a redeploy). Without a backup, every response saved before a restart is gone. The Researcher Dashboard says at the top whether backup is on.
+
+1. On GitHub, create a fine-grained personal access token with **Account permissions → Gists: Read and write** (or a classic token with only the `gist` scope).
+2. Create a secret Gist with a file named `conceptgps_study_responses.json` containing `[]`, and copy its ID from the URL.
+3. **Before changing secrets, download the CSV from the Researcher Dashboard**, because saving secrets can restart the app.
+4. Add `STUDY_GIST_ID` and `STUDY_GH_TOKEN` under **Manage app → Settings → Secrets**. Every new response then also copies all responses on the server into the Gist, and the dashboard shows both.
 
 ## File Authorship Disclosure (CS221 Impact Track)
 
