@@ -16,8 +16,19 @@ from cs221_engine import (
     plan_reading_path,
     rank_diagnostic_questions,
 )
-from graph_builder import DEFAULT_GEMINI_MODEL, extract_concept_graph, load_demo_graph
-from ingest import ingest_pasted_text, ingest_pdf_bytes, ingest_url
+from graph_builder import (
+    DEFAULT_GEMINI_MODEL,
+    extract_concept_graph,
+    extract_concept_graph_from_youtube,
+    load_demo_graph,
+)
+from ingest import (
+    canonical_youtube_url,
+    ingest_pasted_text,
+    ingest_pdf_bytes,
+    ingest_url,
+    timestamp_to_seconds,
+)
 from study_store import load_all_responses, responses_to_csv, save_response
 from viz import render_concept_dag_html
 
@@ -29,6 +40,7 @@ def _init_state() -> None:
         "extraction": None,
         "source_text": "",
         "source_type": "demo",
+        "source_url": "",
         "cycles_broken": 0,
         "self_ratings": {},
         "quiz_answers": {},
@@ -43,11 +55,16 @@ def _init_state() -> None:
 
 
 def _reset_map(
-    extraction, source_text: str, cycles_broken: int = 0, source_type: str = "demo"
+    extraction,
+    source_text: str,
+    cycles_broken: int = 0,
+    source_type: str = "demo",
+    source_url: str = "",
 ) -> None:
     st.session_state.extraction = extraction
     st.session_state.source_text = source_text
     st.session_state.source_type = source_type
+    st.session_state.source_url = source_url
     st.session_state.cycles_broken = cycles_broken
     st.session_state.self_ratings = {n.id: "Shaky" for n in extraction.nodes}
     st.session_state.quiz_answers = {}
@@ -81,12 +98,18 @@ def _resolve_api_key() -> str:
     return ""
 
 
-def _friendly_error(exc: Exception) -> str:
+def _friendly_error(exc: Exception, is_youtube: bool = False) -> str:
     msg = str(exc)
     if "API_KEY_INVALID" in msg or "API key not valid" in msg:
         return (
             "The server's Gemini API key was rejected (expired or invalid). "
             "App owner: update `GEMINI_API_KEY` in Streamlit Cloud → Settings → Secrets."
+        )
+    if is_youtube:
+        return (
+            "Could not process that YouTube video. Please check that the video is public "
+            "(not private, members-only, or age-restricted) and try again. "
+            f"(Details: {msg})"
         )
     return f"Could not build map: {msg}"
 
@@ -95,27 +118,41 @@ _init_state()
 
 st.title("ConceptGPS")
 st.caption(
-    "Turn any book chapter, paper, or article into a source-verified Prerequisite Concept Map "
-    "with Bayesian mastery tracking and an optimal reading path."
+    "Upload a PDF, or paste a web article or YouTube link, to get a clear visual map of the key ideas "
+    "and a step-by-step plan tailored to your time."
+)
+st.markdown(
+    """
+    <div style="display:flex;flex-wrap:wrap;gap:14px;padding:9px 14px;margin:4px 0 14px 0;
+                background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;
+                font-size:13px;color:#334155;">
+      <span><b>1.</b> Load a PDF, article, or YouTube link in the sidebar</span>
+      <span style="color:#cbd5e1;">|</span>
+      <span><b>2.</b> Click any box on the map to preview the idea &amp; exact source</span>
+      <span style="color:#cbd5e1;">|</span>
+      <span><b>3.</b> Take the 1-min check below to customize your path</span>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
 # ---------------------------------------------------------------------------
-# Sidebar: Document Input, Goal, and Reading Time Budget (Zero User API Keys)
+# Sidebar: Document / Video Input, Goal, and Time Budget (Zero User API Keys)
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    st.header("1. Load a Reading")
+    st.header("1. Pick What to Learn")
     api_key = _resolve_api_key()
     model_name = DEFAULT_GEMINI_MODEL
 
     input_mode = st.radio(
         "Choose input",
-        ["Upload PDF", "Web Page URL", "Paste Text", "Sample Reading"],
+        ["Upload PDF", "Web Page or YouTube URL", "Paste Text", "Sample Reading"],
         index=0,
     )
 
     if input_mode == "Upload PDF":
         uploaded = st.file_uploader("Upload a PDF (up to 400 pages / 50 MB)", type=["pdf"])
-        if st.button("Build Concept Map", type="primary", use_container_width=True):
+        if st.button("Build My Map", type="primary", use_container_width=True):
             if not api_key:
                 st.error(
                     "Server API key is not configured yet. App owner: open Manage app → Settings → Secrets "
@@ -124,7 +161,7 @@ with st.sidebar:
             elif not uploaded:
                 st.error("Upload a PDF file first.")
             else:
-                with st.spinner("Reading PDF and building verified concept map (~6-15s)..."):
+                with st.spinner("Reading PDF and building your concept map (~6-15s)..."):
                     try:
                         doc = ingest_pdf_bytes(uploaded.read(), uploaded.name)
                         ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
@@ -135,44 +172,68 @@ with st.sidebar:
                     except Exception as exc:
                         st.error(_friendly_error(exc))
 
-    elif input_mode == "Web Page URL":
-        url = st.text_input("Public article or essay URL", placeholder="https://...")
-        if st.button("Build Concept Map", type="primary", use_container_width=True):
+    elif input_mode == "Web Page or YouTube URL":
+        url = st.text_input(
+            "Article or YouTube link",
+            placeholder="https://www.youtube.com/watch?v=... or article URL",
+        )
+        st.caption("Works with public articles, blog posts, and public YouTube videos.")
+        if st.button("Build My Map", type="primary", use_container_width=True):
             if not api_key:
                 st.error(
                     "Server API key is not configured yet. App owner: open Manage app → Settings → Secrets "
                     'and save `GEMINI_API_KEY = "..."`.'
                 )
             elif not url.strip():
-                st.error("Paste a URL first.")
+                st.error("Paste an article or YouTube link first.")
             else:
-                with st.spinner("Fetching article and building verified concept map (~6s)..."):
-                    try:
-                        doc = ingest_url(url)
-                        ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
-                        _reset_map(ext, doc.full_text, cycles, source_type="url")
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(_friendly_error(exc))
+                yt_url = canonical_youtube_url(url)
+                if yt_url:
+                    with st.spinner("Watching YouTube video and building your concept map (~12-20s)..."):
+                        try:
+                            ext, cycles = extract_concept_graph_from_youtube(yt_url, api_key, model_name)
+                            _reset_map(ext, "", cycles, source_type="youtube", source_url=yt_url)
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(_friendly_error(exc, is_youtube=True))
+                else:
+                    with st.spinner("Reading web page and building your concept map (~6-10s)..."):
+                        try:
+                            doc = ingest_url(url)
+                            ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
+                            _reset_map(ext, doc.full_text, cycles, source_type="url", source_url=url.strip())
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(_friendly_error(exc))
 
     elif input_mode == "Paste Text":
         pasted_title = st.text_input("Title (optional)", value="My Reading")
-        pasted = st.text_area("Paste chapter or article text", height=160)
-        if st.button("Build Concept Map", type="primary", use_container_width=True):
+        pasted = st.text_area("Paste text from a book, article, or transcript", height=160)
+        if st.button("Build My Map", type="primary", use_container_width=True):
             if not api_key:
                 st.error(
                     "Server API key is not configured yet. App owner: open Manage app → Settings → Secrets "
                     'and save `GEMINI_API_KEY = "..."`.'
                 )
             else:
-                with st.spinner("Building verified concept map (~6s)..."):
-                    try:
-                        doc = ingest_pasted_text(pasted, pasted_title)
-                        ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
-                        _reset_map(ext, doc.full_text, cycles, source_type="text")
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(_friendly_error(exc))
+                yt_inline = canonical_youtube_url(pasted) if len(pasted.split()) == 1 else None
+                if yt_inline:
+                    with st.spinner("Watching YouTube video and building your concept map (~12-20s)..."):
+                        try:
+                            ext, cycles = extract_concept_graph_from_youtube(yt_inline, api_key, model_name)
+                            _reset_map(ext, "", cycles, source_type="youtube", source_url=yt_inline)
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(_friendly_error(exc, is_youtube=True))
+                else:
+                    with st.spinner("Building your concept map (~6s)..."):
+                        try:
+                            doc = ingest_pasted_text(pasted, pasted_title)
+                            ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
+                            _reset_map(ext, doc.full_text, cycles, source_type="text")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(_friendly_error(exc))
 
     else:
         if st.button("Load Sample Reading", type="primary", use_container_width=True):
@@ -181,23 +242,29 @@ with st.sidebar:
             st.rerun()
 
     st.divider()
-    st.header("2. Reading Goal & Budget")
+    st.header("2. Goal & Time Budget")
     goal_mode = st.selectbox(
-        "What is your goal?",
-        ["Core thesis fast", "Deep mastery", "Understand a specific concept"],
+        "How do you want to learn this?",
+        ["Get the big picture fast", "Learn it thoroughly", "Focus on one specific idea"],
     )
     focus_node_id = None
-    if st.session_state.extraction and goal_mode == "Understand a specific concept":
+    if st.session_state.extraction and goal_mode == "Focus on one specific idea":
         options_map = {n.title: n.id for n in st.session_state.extraction.nodes}
-        chosen_title = st.selectbox("Target concept", list(options_map.keys()))
+        chosen_title = st.selectbox("Which idea do you want to focus on?", list(options_map.keys()))
         focus_node_id = options_map[chosen_title]
 
-    budget_minutes = st.slider("Available reading time (minutes)", min_value=4, max_value=30, value=10, step=1)
+    budget_minutes = st.slider(
+        "How much time do you have? (minutes)",
+        min_value=4,
+        max_value=60,
+        value=10,
+        step=1,
+    )
 
     st.divider()
     st.caption(
-        "Privacy note: Uploaded text stays in memory for this session only and is not saved to disk. "
-        "Quotes marked unverified should be checked in the source."
+        "Privacy note: Uploaded files and links stay in memory for this session only and are never saved. "
+        "Any quote marked to double-check can be verified directly in the source."
     )
 
 # ---------------------------------------------------------------------------
@@ -206,7 +273,7 @@ with st.sidebar:
 ext = st.session_state.extraction
 if ext is None:
     ext, text = load_demo_graph()
-    _reset_map(ext, text, cycles_broken=0)
+    _reset_map(ext, text, cycles_broken=0, source_type="demo")
     ext = st.session_state.extraction
 
 weights = goal_weights(ext, goal_mode=goal_mode, focus_node_id=focus_node_id)
@@ -214,66 +281,127 @@ marginals = compute_exact_marginals(ext, st.session_state.self_ratings, st.sessi
 plan = plan_reading_path(ext, marginals, weights, budget_minutes=budget_minutes)
 node_by_id = {n.id: n for n in ext.nodes}
 
-# Header summary & key verification metrics
+# Header summary & plain-English overview cards
 st.subheader(ext.doc_title)
 st.write(ext.doc_thesis)
+if st.session_state.source_type == "youtube" and st.session_state.source_url:
+    st.caption(f"Source: [Open original YouTube video]({st.session_state.source_url})")
+elif st.session_state.source_type == "url" and st.session_state.source_url:
+    st.caption(f"Source: [Open original web page]({st.session_state.source_url})")
 
 verified_count = sum(1 for n in ext.nodes if n.quote_verified)
+cov_delta = plan.coverage_pct - plan.linear_coverage_pct
+grounding_note = "video timestamps" if st.session_state.source_type == "youtube" else "quotes checked"
+
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("Concept DAG", f"{len(ext.nodes)} nodes", delta=f"{len(ext.edges)} prereqs", delta_color="off")
-m2.metric("Verified Quotes", f"{verified_count} / {len(ext.nodes)}", delta="source-pinned", delta_color="off")
-m3.metric("Optimal Path", f"{len(plan.ordered_ids)} steps", delta=f"{plan.total_minutes} of {budget_minutes} min", delta_color="off")
-gain_delta = plan.expected_gain - plan.linear_baseline_gain
+m1.metric(
+    "Key Ideas",
+    f"{len(ext.nodes)} ideas",
+    delta=f"{len(ext.edges)} connections",
+    delta_color="off",
+    help="Main ideas extracted from your source, laid out from basics on the left to advanced takeaways on the right.",
+)
+m2.metric(
+    "Source Grounding",
+    f"{verified_count} of {len(ext.nodes)}",
+    delta=grounding_note,
+    delta_color="off",
+    help="Each idea is tied back to an exact quote or video timestamp from the original source so you can double-check it.",
+)
+m3.metric(
+    "Your Plan",
+    f"{len(plan.ordered_ids)} steps",
+    delta=f"{plan.total_minutes} of {budget_minutes} min",
+    delta_color="off",
+    help="The best order of steps that fits inside your available time without skipping foundational basics.",
+)
 m4.metric(
-    "Expected Gain",
-    f"{plan.expected_gain:.2f}",
-    delta=f"{gain_delta:+.2f} vs linear",
+    "New Ground Covered",
+    f"{plan.coverage_pct}%",
+    delta=f"{cov_delta:+d}% vs start-to-finish" if cov_delta != 0 else "0 skipped basics",
+    delta_color="normal" if cov_delta != 0 else "off",
+    help="Share of the important ideas you do not know yet that your timed plan covers, without skipping any basics first.",
 )
 
 # Interactive Concept Map
-dag_html = render_concept_dag_html(ext, marginals, plan.ordered_ids, height_px=430)
+dag_html = render_concept_dag_html(
+    ext,
+    marginals,
+    plan.ordered_ids,
+    height_px=430,
+    source_type=st.session_state.source_type,
+)
 components.html(dag_html, height=445, scrolling=False)
 
 # Three actionable tabs below the map
 tab_path, tab_calibrate, tab_study = st.tabs(
-    ["1. Guided Reading Path", "2. Quick Calibration (Bayesian Quiz)", "3. Share Feedback (1 min)"]
+    ["1. Your Step-by-Step Plan", "2. Personalize Map (1-Min Check)", "3. Share Feedback (1 min)"]
 )
 
 with tab_path:
     if not plan.ordered_ids:
-        st.success("All concepts are already above the 75% mastery threshold or your time budget is below the shortest step.")
+        st.success(
+            "You already know all the main ideas here (75%+ familiar), or your time budget is shorter than the quickest step."
+        )
     else:
+        jump_note = ""
+        if plan.greedy_no_prereq_violations > 0:
+            jump_note = (
+                f" Jumping straight to highlights without checking basics first would cause "
+                f"**{plan.greedy_no_prereq_violations}** confusing jumps."
+            )
         st.markdown(
-            f"**Your {plan.total_minutes}-minute prerequisite-ordered path** "
-            f"(out of {budget_minutes} min budget; greedy ignoring prerequisites would cause "
-            f"**{plan.greedy_no_prereq_violations}** confusing prerequisite jumps)."
+            f"**Your {plan.total_minutes}-minute study plan** (fits your {budget_minutes}-minute budget). "
+            f"Steps are ordered from foundational basics to bigger takeaways so nothing feels out of order.{jump_note}"
         )
         for step_num, nid in enumerate(plan.ordered_ids, start=1):
             node = node_by_id[nid]
             p = marginals[nid]
             with st.expander(
-                f"Step {step_num}: {node.title}  —  {node.read_minutes} min  |  Mastery: {int(round(p * 100))}%",
+                f"Step {step_num}: {node.title}  —  {node.read_minutes} min  |  {int(round(p * 100))}% familiar",
                 expanded=(step_num <= 2),
             ):
                 st.write(node.summary)
-                st.markdown(f"**Example:** {node.example}")
-                if node.quote_verified:
-                    st.success(f'Verified quote ({node.source_location}): "{node.source_quote}"')
+                st.markdown(f"**In practice:** {node.example}")
+                if st.session_state.source_type == "youtube":
+                    secs = timestamp_to_seconds(node.source_location)
+                    if secs is not None and st.session_state.source_url:
+                        st.markdown(
+                            f"[▶ Jump to {node.source_location} in the YouTube video]({st.session_state.source_url}&t={secs}s)"
+                        )
+                    if node.quote_verified:
+                        st.success(f'Spoken around {node.source_location}: "{node.source_quote}"')
+                    else:
+                        st.warning(f'Check video around {node.source_location}: "{node.source_quote}"')
                 else:
-                    st.warning(
-                        f'Unverified quote ({node.source_location}, match {int(node.quote_match_score * 100)}%): '
-                        f'"{node.source_quote}"'
-                    )
-                if st.button("Mark as understood", key=f"done_{nid}"):
+                    if node.quote_verified:
+                        st.success(f'From {node.source_location}: "{node.source_quote}"')
+                    else:
+                        st.warning(
+                            f'Check {node.source_location} ({int(node.quote_match_score * 100)}% match): '
+                            f'"{node.source_quote}"'
+                        )
+                if st.button("Got it — mark as known", key=f"done_{nid}"):
                     st.session_state.self_ratings[nid] = "Know it"
                     st.rerun()
+
+    with st.expander("Under the hood: CS221 AI details", expanded=False):
+        st.markdown(
+            f"- **Bayesian mastery network:** Models prerequisite links with a Noisy-AND Bayesian Network; "
+            f"updating any topic propagates both forward to dependent ideas and backward to prerequisites.\n"
+            f"- **Exact budgeted planner (Branch-and-Bound):** Weighted learning gain = `{plan.expected_gain:.2f}` "
+            f"(vs. `{plan.linear_baseline_gain:.2f}` reading start-to-finish), with `{plan.prereq_violations}` "
+            f"prerequisite violations (vs. `{plan.greedy_no_prereq_violations}` for a naive greedy highlight picker).\n"
+            f"- **Active quiz selection:** Ranks questions by relevance-weighted Expected Information Gain (EIG) "
+            f"across the entire concept graph."
+        )
 
 with tab_calibrate:
     col_rate, col_quiz = st.columns([1, 1.2])
 
     with col_rate:
-        st.markdown("#### Step A: Quick Self-Rating")
-        st.caption("Changing a prerequisite updates downstream mastery probabilities automatically.")
+        st.markdown("#### Step A: What do you already know?")
+        st.caption("Slide any topic you already know or want to review. Connected topics on the map update automatically.")
         rating_options = list(RATING_LIKELIHOOD.keys())
         changed = False
         for node in ext.nodes:
@@ -291,27 +419,32 @@ with tab_calibrate:
             st.rerun()
 
     with col_quiz:
-        st.markdown("#### Step B: Active Diagnostic Quiz (Max Information Gain)")
+        st.markdown("#### Step B: Quick Knowledge Check")
         if st.session_state.last_feedback:
             was_right, prev_expl = st.session_state.last_feedback
             if was_right:
-                st.success(f"Previous answer: Correct! {prev_expl}")
+                st.success(f"Correct! {prev_expl}")
             else:
-                st.error(f"Previous answer: Not quite. {prev_expl}")
+                st.error(f"Good catch — worth reviewing. {prev_expl}")
 
         recs = rank_diagnostic_questions(ext, st.session_state.self_ratings, st.session_state.quiz_answers, weights)
         if not recs:
-            st.success("All diagnostic questions answered! Check the updated map colors and reading path.")
+            st.success("All check-in questions answered! Look at your updated map colors and personalized plan.")
         else:
             top = recs[0]
             q = top.question
-            st.info(
-                f"Selected next because it maximizes expected information gain "
-                f"(**{top.expected_info_gain:.3f} weighted bits**, unlocks **{top.downstream_reach}** downstream concepts)."
-            )
+            if top.downstream_reach > 0:
+                why_msg = (
+                    f"Why this question first? Checking this idea helps clarify "
+                    f"**{top.downstream_reach}** connected concepts on your map at once."
+                )
+            else:
+                why_msg = "Why this question first? Answering this resolves the biggest uncertainty left on your map."
+            st.info(why_msg)
+            st.caption(f"CS221 Expected Information Gain: {top.expected_info_gain:.3f} weighted bits")
             st.markdown(f"**{q.question}**")
             choice = st.radio("Choose one answer:", q.options, index=None, key=f"choice_{q.id}")
-            if st.button("Submit Answer", type="primary", disabled=(choice is None)):
+            if st.button("Check Answer", type="primary", disabled=(choice is None)):
                 is_right = q.options.index(choice) == q.correct_index
                 # Track surprise gap: user rated Know it, then missed the diagnostic question
                 if not is_right and st.session_state.self_ratings.get(q.concept_id) == "Know it":
@@ -325,9 +458,9 @@ with tab_calibrate:
             correct_n = sum(1 for v in st.session_state.quiz_answers.values() if v)
             st.caption(
                 f"Answered: {answered_n} | Correct: {correct_n}/{answered_n} | "
-                f"Overconfident gaps caught: {st.session_state.gaps_caught}"
+                f"Hidden gaps spotted: {st.session_state.gaps_caught}"
             )
-            if st.button("Reset Quiz Answers"):
+            if st.button("Reset Answers"):
                 st.session_state.quiz_answers = {}
                 st.session_state.last_feedback = None
                 st.session_state.gaps_caught = 0
@@ -357,7 +490,7 @@ with tab_study:
             t_col1, t_col2 = st.columns([1.3, 1])
             with t_col1:
                 baseline_usual_val = st.number_input(
-                    "How long would this reading usually take you?",
+                    "How long would this PDF, article, or video usually take you?",
                     min_value=0.5,
                     max_value=500.0,
                     value=15.0,
@@ -369,27 +502,27 @@ with tab_study:
                 round(baseline_usual_val * (60.0 if baseline_unit == "Hours" else 1.0))
             )
             found_prereq_gap = st.radio(
-                "Did the map or quiz highlight a prerequisite or concept gap you might have skipped?",
+                "Did the map or check highlight a foundational idea you might have skipped?",
                 ["Yes", "No", "Not sure"],
                 horizontal=True,
             )
         with c2:
-            helpfulness = st.slider("How useful was the optimal reading path? (1 = low, 5 = very useful)", 1, 5, 4)
-            clarity = st.slider("How easy was the concept map to follow? (1 = confusing, 5 = very clear)", 1, 5, 4)
+            helpfulness = st.slider("How useful was the step-by-step plan? (1 = low, 5 = very useful)", 1, 5, 4)
+            clarity = st.slider("How easy was the visual map to follow? (1 = confusing, 5 = very clear)", 1, 5, 4)
             would_use_again = st.radio(
-                "Would you use ConceptGPS on a real book chapter or long article?",
+                "Would you use ConceptGPS on a real book, article, or YouTube video?",
                 ["Yes", "Maybe", "No"],
                 horizontal=True,
             )
 
         what_worked = st.text_area(
             "What worked best or felt genuinely helpful?",
-            placeholder="e.g., Hovering to see exact quotes, or realizing I needed concept A before B...",
+            placeholder="e.g., Clicking boxes to see exact quotes, or knowing which video timestamp to jump to...",
             height=80,
         )
         what_improve = st.text_area(
             "What felt confusing, slow, or worth improving?",
-            placeholder="e.g., Too many sliders, or wanted a shorter path...",
+            placeholder="e.g., Too many sliders, or wanted a shorter plan...",
             height=80,
         )
         submitted = st.form_submit_button("Submit Feedback", type="primary", use_container_width=True)
@@ -463,9 +596,9 @@ with tab_study:
                 avg_base = sum(float(r.get("baseline_usual_minutes") or 0) for r in all_rows) / len(all_rows)
                 avg_app = sum(float(r.get("elapsed_seconds") or 0) for r in all_rows) / (60.0 * len(all_rows))
                 base_str = f"{avg_base / 60:.1f}h" if avg_base >= 60 else f"{avg_base:.0f}m"
-                k3.metric("Usual vs. App Time", f"{base_str} -> {avg_app:.1f}m")
+                k3.metric("Usual vs. App Time", f"{base_str} vs {avg_app:.1f}m")
                 gaps_yes = sum(1 for r in all_rows if r.get("found_prereq_gap") == "Yes")
-                k4.metric("Reported Prereq Gap", f"{gaps_yes} / {len(all_rows)}")
+                k4.metric("Reported Gap", f"{gaps_yes} / {len(all_rows)}")
 
                 st.dataframe(all_rows, use_container_width=True)
                 st.download_button(

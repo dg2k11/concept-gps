@@ -24,6 +24,7 @@ from graph_builder import (
     load_demo_graph,
     verify_source_quotes,
 )
+from ingest import canonical_youtube_url, extract_youtube_video_id, timestamp_to_seconds
 from models import ConceptGraphExtraction, ConceptNode, DiagnosticQuestion, PrereqEdge
 from viz import render_concept_dag_html
 
@@ -160,13 +161,36 @@ def main() -> None:
         assert plan.total_minutes <= budget
     print("[PASS] Branch-and-Bound matched exact 2^N brute-force oracle on 30/30 random DAGs with 0 violations.")
 
-    # 7. Interactive HTML visualization check
-    plan_demo = plan_reading_path(ext, m_base, w, budget_minutes=10)
+    # 7. Interactive HTML visualization check (text + YouTube modes) & coverage_pct
+    w_friendly = goal_weights(ext, "Get the big picture fast")
+    assert w_friendly == w, "Friendly goal label should match legacy weights"
+    plan_demo = plan_reading_path(ext, m_base, w_friendly, budget_minutes=10)
+    assert 0 <= plan_demo.coverage_pct <= 100
+    assert 0 <= plan_demo.linear_coverage_pct <= 100
     html_out = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids)
-    assert "<svg " in html_out and "#1</text>" in html_out
-    print(f"[PASS] Self-contained SVG DAG rendered ({len(html_out)} chars), demo path={plan_demo.ordered_ids}.")
+    assert "<svg " in html_out and "#1</text>" in html_out and "Quoted from" in html_out
+    html_yt = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids, source_type="youtube")
+    assert "Video at" in html_yt and "const IS_VIDEO = true;" in html_yt
+    print(
+        f"[PASS] Self-contained SVG DAG rendered ({len(html_out)} chars), "
+        f"demo path={plan_demo.ordered_ids}, coverage={plan_demo.coverage_pct}%."
+    )
 
-    # 8. Persistent study store round-trip in isolated temp SQLite file
+    # 8. YouTube URL & timestamp helpers
+    assert extract_youtube_video_id("https://www.youtube.com/watch?v=aircAruvnKk&t=42s") == "aircAruvnKk"
+    assert extract_youtube_video_id("https://youtu.be/aircAruvnKk?si=abc") == "aircAruvnKk"
+    assert extract_youtube_video_id("https://m.youtube.com/shorts/aircAruvnKk") == "aircAruvnKk"
+    assert extract_youtube_video_id("youtube.com/watch/?v=aircAruvnKk") == "aircAruvnKk"
+    assert extract_youtube_video_id("https://www.youtube.com/live/aircAruvnKk") == "aircAruvnKk"
+    assert extract_youtube_video_id("https://paulgraham.com/read.html") is None
+    assert canonical_youtube_url("https://youtu.be/aircAruvnKk") == "https://www.youtube.com/watch?v=aircAruvnKk"
+    assert timestamp_to_seconds("02:53") == 173
+    assert timestamp_to_seconds("1:02:05") == 3725
+    assert timestamp_to_seconds("Around 04:10 in lecture") == 250
+    assert timestamp_to_seconds("Page 3") is None
+    print("[PASS] YouTube URL detection and timestamp parsing verified cleanly.")
+
+    # 9. Persistent study store round-trip in isolated temp SQLite file
     import tempfile
     import study_store
 

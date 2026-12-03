@@ -54,6 +54,8 @@ class ReadingPlan:
     linear_baseline_gain: float
     greedy_no_prereq_gain: float
     greedy_no_prereq_violations: int
+    coverage_pct: int = 0
+    linear_coverage_pct: int = 0
 
 
 def build_nx_dag(extraction: ConceptGraphExtraction) -> nx.DiGraph:
@@ -81,13 +83,13 @@ def goal_weights(
 
     for node in extraction.nodes:
         out_reach = len(nx.descendants(g, node.id))
-        if goal_mode == "Core thesis fast":
+        if goal_mode in ("Core thesis fast", "Get the big picture fast"):
             # Favor high-importance nodes and hubs that unlock other concepts
             w = node.importance * (1.0 + 0.12 * out_reach)
-        elif goal_mode == "Deep mastery":
+        elif goal_mode in ("Deep mastery", "Learn it thoroughly"):
             # Weight all concepts more evenly, with modest bonus for foundational hubs
             w = 0.5 + 0.5 * node.importance + 0.08 * out_reach
-        elif goal_mode == "Understand a specific concept" and ancestors_of_focus:
+        elif goal_mode in ("Understand a specific concept", "Focus on one specific idea") and ancestors_of_focus:
             if node.id == focus_node_id:
                 w = 2.5
             elif node.id in ancestors_of_focus:
@@ -388,11 +390,14 @@ def plan_reading_path(
     total_time = sum(node_map[nid].read_minutes for nid in ordered_ids)
 
     # Baseline 1: Linear document order (read concepts in original document order up to budget)
-    lin_time, lin_gain = 0, 0.0
+    lin_time, lin_gain, lin_cand_gain = 0, 0.0, 0.0
     for node in extraction.nodes:
         if lin_time + node.read_minutes <= budget_minutes:
             lin_time += node.read_minutes
-            lin_gain += weights.get(node.id, 1.0) * (1.0 - marginals.get(node.id, 0.5))
+            node_gain = weights.get(node.id, 1.0) * (1.0 - marginals.get(node.id, 0.5))
+            lin_gain += node_gain
+            if node.id in idx_of:
+                lin_cand_gain += node_gain
 
     # Baseline 2: Greedy by gain/minute ignoring prerequisites
     greedy_ids: list[str] = []
@@ -403,6 +408,14 @@ def plan_reading_path(
             g_gain += gains[i]
             greedy_ids.append(candidates[i])
 
+    total_possible_gain = sum(gains)
+    if total_possible_gain > 1e-6:
+        cov_pct = min(100, int(round(100.0 * max(best_gain, 0.0) / total_possible_gain)))
+        lin_cov_pct = min(100, int(round(100.0 * max(lin_cand_gain, 0.0) / total_possible_gain)))
+    else:
+        cov_pct = 100
+        lin_cov_pct = 100
+
     return ReadingPlan(
         ordered_ids=ordered_ids,
         total_minutes=total_time,
@@ -411,4 +424,6 @@ def plan_reading_path(
         linear_baseline_gain=round(lin_gain, 3),
         greedy_no_prereq_gain=round(g_gain, 3),
         greedy_no_prereq_violations=_count_prereq_violations(greedy_ids, g, marginals),
+        coverage_pct=cov_pct,
+        linear_coverage_pct=lin_cov_pct,
     )

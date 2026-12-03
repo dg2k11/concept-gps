@@ -16,11 +16,11 @@ from models import ConceptGraphExtraction
 def _node_palette(prob: float, on_path: bool) -> tuple[str, str, str, str]:
     """Returns (fill, border, text_color, status_label)."""
     if prob >= MASTERY_THRESHOLD:
-        fill, border, ink, status = "#dcfce7", "#15803d", "#14532d", "Mastered"
+        fill, border, ink, status = "#dcfce7", "#15803d", "#14532d", "Already know"
     elif prob >= 0.40:
-        fill, border, ink, status = "#fef9c3", "#ca8a04", "#713f12", "Shaky"
+        fill, border, ink, status = "#fef9c3", "#ca8a04", "#713f12", "Worth a look"
     else:
-        fill, border, ink, status = "#fee2e2", "#dc2626", "#7f1d1d", "Needs review"
+        fill, border, ink, status = "#fee2e2", "#dc2626", "#7f1d1d", "Start here"
     if on_path:
         border = "#1d4ed8"
     return fill, border, ink, status
@@ -40,6 +40,7 @@ def render_concept_dag_html(
     marginals: dict[str, float],
     path_ids: list[str],
     height_px: int = 470,
+    source_type: str = "text",
 ) -> str:
     """Returns a self-contained HTML + SVG interactive hierarchical DAG with hover/click details."""
     g = build_nx_dag(extraction)
@@ -98,7 +99,7 @@ def render_concept_dag_html(
         stroke = "#1d4ed8" if on_path else "#94a3b8"
         width = "2.8" if on_path else "1.6"
         marker = "url(#arrow-path)" if on_path else "url(#arrow-muted)"
-        reason_esc = html.escape(e.reason)
+        reason_esc = html.escape(f"Why this comes first: {e.reason}")
         edge_svgs.append(
             f'<path d="M {sx:.1f} {sy:.1f} C {cx1:.1f} {sy:.1f}, {cx2:.1f} {ty:.1f}, {tx:.1f} {ty:.1f}" '
             f'fill="none" stroke="{stroke}" stroke-width="{width}" marker-end="{marker}" '
@@ -145,7 +146,7 @@ def render_concept_dag_html(
         bar_w = node_w - 24
         filled_w = max(4.0, bar_w * p)
         bar_color = "#15803d" if p >= MASTERY_THRESHOLD else ("#ca8a04" if p >= 0.40 else "#dc2626")
-        meta_txt = f"{pct}% mastery • {n.read_minutes} min"
+        meta_txt = f"{pct}% familiar • {n.read_minutes} min"
         check_mark = "✓" if n.quote_verified else "!"
 
         node_svgs.append(
@@ -179,6 +180,7 @@ def render_concept_dag_html(
     details_json = json.dumps(details_map)
     default_id = path_ids[0] if path_ids else (extraction.nodes[0].id if extraction.nodes else "")
     canvas_h = max(290, height_px - 135)
+    is_video_js = "true" if source_type == "youtube" else "false"
 
     return f"""<!DOCTYPE html>
 <html>
@@ -192,7 +194,8 @@ def render_concept_dag_html(
     .dot {{ display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }}
     .canvas {{ width: 100%; padding: 8px 6px; overflow: auto; background: #ffffff; }}
     svg {{ width: 100%; height: auto; display: block; max-height: {canvas_h}px; }}
-    .node-card:hover rect:first-child {{ filter: brightness(0.97); }}
+    .node-card:hover rect:first-child {{ filter: brightness(0.96); }}
+    .node-card.active rect:first-child {{ stroke-dasharray: none; filter: drop-shadow(0 0 6px rgba(29,78,216,0.28)); }}
     .inspector {{ padding: 10px 14px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 13px; line-height: 1.45; min-height: 82px; }}
     .ins-head {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 4px; }}
     .ins-title {{ font-weight: 700; font-size: 14px; color: #0f172a; }}
@@ -206,11 +209,11 @@ def render_concept_dag_html(
 <body>
   <div class="wrap">
     <div class="legend">
-      <span><span class="dot" style="background:#dcfce7;border:2px solid #15803d;"></span>Mastered (&ge;75%)</span>
-      <span><span class="dot" style="background:#fef9c3;border:2px solid #ca8a04;"></span>Shaky (40&ndash;74%)</span>
-      <span><span class="dot" style="background:#fee2e2;border:2px solid #dc2626;"></span>Needs review (&lt;40%)</span>
-      <span><span class="dot" style="background:#ffffff;border:3px solid #1d4ed8;"></span><b>#1, #2...</b> Optimal reading path</span>
-      <span style="margin-left:auto;color:#64748b;">Hover or click any concept for verified source quote</span>
+      <span><span class="dot" style="background:#dcfce7;border:2px solid #15803d;"></span>Already know (75%+)</span>
+      <span><span class="dot" style="background:#fef9c3;border:2px solid #ca8a04;"></span>Worth a look (40&ndash;74%)</span>
+      <span><span class="dot" style="background:#fee2e2;border:2px solid #dc2626;"></span>Start here (&lt;40%)</span>
+      <span><span class="dot" style="background:#ffffff;border:3px solid #1d4ed8;"></span><b>#1, #2...</b> Recommended order</span>
+      <span style="margin-left:auto;color:#64748b;">Hover or click any box for takeaway &amp; source</span>
     </div>
     <div class="canvas">
       <svg viewBox="0 0 {svg_w} {svg_h}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
@@ -233,16 +236,22 @@ def render_concept_dag_html(
   </div>
   <script>
     const DETAILS = {details_json};
+    const IS_VIDEO = {is_video_js};
     function escHtml(s) {{
       return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
     }}
     function showNode(id) {{
       const d = DETAILS[id];
       if (!d) return;
-      const stepPill = d.step ? `<span class="pill pill-path">Path Step #${{d.step}}</span>` : "";
+      document.querySelectorAll(".node-card").forEach(el => {{
+        el.classList.toggle("active", el.getAttribute("data-id") === id);
+      }});
+      const stepPill = d.step ? `<span class="pill pill-path">Step #${{d.step}} in your plan</span>` : "";
+      const locLabel = IS_VIDEO ? `Video at ${{escHtml(d.location)}}` : `Quoted from ${{escHtml(d.location)}}`;
+      const warnLabel = IS_VIDEO ? `Check video (${{escHtml(d.location)}})` : `Check source (${{escHtml(d.location)}})`;
       const qPill = d.verified
-        ? `<span class="pill pill-ok">Verified quote (${{escHtml(d.location)}})</span>`
-        : `<span class="pill pill-warn">Check source (${{escHtml(d.location)}})</span>`;
+        ? `<span class="pill pill-ok">${{locLabel}}</span>`
+        : `<span class="pill pill-warn">${{warnLabel}}</span>`;
       document.getElementById("inspector").innerHTML =
         `<div class="ins-head">` +
           `<span class="ins-title">${{escHtml(d.title)}}</span>` +

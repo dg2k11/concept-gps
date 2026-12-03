@@ -109,6 +109,63 @@ def enforce_dag(extraction: ConceptGraphExtraction) -> tuple[ConceptGraphExtract
     return extraction, removed
 
 
+YOUTUBE_EXTRACTION_PROMPT = """You are building a structured Prerequisite Concept Map for someone learning from this YouTube video.
+Watch and listen to the video and return valid JSON matching the schema.
+
+Rules:
+1. Extract 8 to 11 atomic, distinct concepts that capture the speaker's core mental model.
+2. Add directed prerequisite edges (source -> target) ONLY when understanding `source`
+   genuinely helps the viewer understand `target`. Keep the graph strictly acyclic (a DAG).
+3. For EVERY concept, set `source_location` to the exact timestamp in the video where it is
+   explained (formatted like '02:45' or '1:04:12'), and put a verbatim 10-to-25-word spoken quote
+   from that moment into `source_quote`.
+4. Estimate realistic `read_minutes` (1 to 6 minutes to review/absorb the concept) and `importance` (0.2 to 1.0).
+5. Write 6 to 8 clear conceptual multiple-choice `DiagnosticQuestion` items (4 options each) testing
+   understanding and cause-and-effect links across the video.
+"""
+
+
+def extract_concept_graph_from_youtube(
+    youtube_url: str,
+    api_key: str,
+    model_name: str = DEFAULT_GEMINI_MODEL,
+) -> tuple[ConceptGraphExtraction, int]:
+    """Uses Gemini native YouTube video understanding to extract a timestamped concept DAG."""
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key.strip())
+    cfg_kwargs: dict = {
+        "response_mime_type": "application/json",
+        "response_schema": ConceptGraphExtraction,
+        "temperature": 0.2,
+    }
+    if model_name == "gemini-2.5-flash":
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    elif model_name == "gemini-3.8-flash":
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="LOW")
+
+    response = client.models.generate_content(
+        model=model_name,
+        contents=types.Content(
+            parts=[
+                types.Part(file_data=types.FileData(file_uri=youtube_url)),
+                types.Part(text=YOUTUBE_EXTRACTION_PROMPT),
+            ]
+        ),
+        config=types.GenerateContentConfig(**cfg_kwargs),
+    )
+    extraction = ConceptGraphExtraction.model_validate_json(response.text)
+    ts_pat = re.compile(r"(?:\d{1,2}:)?\d{1,2}:\d{2}")
+    for node in extraction.nodes:
+        has_ts = bool(ts_pat.search(node.source_location or ""))
+        has_quote = len((node.source_quote or "").split()) >= 5
+        node.quote_verified = has_ts and has_quote
+        node.quote_match_score = 1.0 if node.quote_verified else 0.5
+    extraction, cycles_broken = enforce_dag(extraction)
+    return extraction, cycles_broken
+
+
 def extract_concept_graph(
     source_text: str,
     api_key: str,

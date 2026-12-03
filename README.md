@@ -7,13 +7,13 @@
 
 ## What ConceptGPS Does
 
-ConceptGPS turns a book chapter PDF, public article URL, or pasted reading into an interactive, source-verified **Prerequisite Concept Map** with:
+ConceptGPS turns a PDF (chapters or full books up to 400 pages / 50 MB), public article URL, public YouTube video URL, or pasted text into an interactive, source-verified **Prerequisite Concept Map** with:
 
-1. **Source-Grounded Concept DAG (`graph_builder.py`, `ingest.py`):** Extracts 8–12 atomic concepts and directed prerequisite links using Gemini structured outputs (`gemini-2.5-flash` default, plus `gemini-3.1-flash-lite` and `gemini-3.8-flash`), checks every verbatim source quote deterministically against the raw document, and guarantees an acyclic graph by dropping the weakest back-edge in any cycle.
+1. **Source-Grounded Concept DAG (`graph_builder.py`, `ingest.py`):** Extracts 8–11 atomic concepts and directed prerequisite links using Gemini structured outputs (`gemini-2.5-flash` default). For PDFs, web pages, and pasted text, checks every verbatim quote deterministically against the raw document; for public YouTube videos, uses Gemini native video understanding to extract timestamped concepts, spoken quotes, and clickable YouTube jump links. Guarantees an acyclic graph by dropping the weakest back-edge in any cycle.
 2. **Exact Bayesian Network Mastery Tracking (`cs221_engine.py`):** Models prerequisite dependencies with a Noisy-AND conditional probability table, user self-ratings as noisy evidence, and MCQ quiz answers with a BKT slip/guess likelihood. Exact $2^N$ inference ($N \le 15$, with Markov-blanket Gibbs sampling fallback) handles both forward damping and backward diagnostic propagation.
 3. **Active Information-Gain Quiz Selection (`cs221_engine.py`):** Ranks unanswered diagnostic questions by exact relevance-weighted Expected Information Gain across the entire DAG.
-4. **Budgeted Prerequisite-Closed Reading Path (`cs221_engine.py`):** Runs Branch-and-Bound search with an admissible fractional-knapsack upper bound to maximize expected learning gain inside the reader's time budget with zero skipped prerequisites, benchmarked live against linear document order and greedy-without-prerequisites baselines.
-5. **Interactive Zero-CDN SVG Map & Built-In Study Capture (`viz.py`, `study_store.py`, `app.py`):** Renders a hierarchical color-coded SVG concept map with hover/click source-quote inspection, captures anonymized participant study submissions (with voluntary CS194H-style consent and zero login) into SQLite plus optional private GitHub Gist / webhook backup, and provides a passcode-protected Researcher Dashboard with 1-click combined CSV export.
+4. **Budgeted Prerequisite-Closed Reading Path (`cs221_engine.py`):** Runs Branch-and-Bound search with an admissible fractional-knapsack upper bound to maximize expected learning gain inside the reader's time budget with zero skipped prerequisites, displayed in plain English as **New Ground Covered (%)** vs. start-to-finish reading alongside full technical metrics in the "Under the hood" panel.
+5. **Interactive Zero-CDN SVG Map & Built-In Study Capture (`viz.py`, `study_store.py`, `app.py`):** Renders a hierarchical color-coded SVG concept map with hover/click source-quote or timestamp inspection, captures anonymized participant study submissions (with voluntary CS194H-style consent, flexible Minutes/Hours baseline estimates up to 500h, and zero login) into SQLite plus optional private GitHub Gist / webhook backup, and provides a passcode-protected Researcher Dashboard with 1-click combined CSV export.
 
 ## Run Locally
 
@@ -49,7 +49,7 @@ Per the [CS221 Impact Track Guidelines](https://stanford-cs221.github.io/autumn2
 | File | Purpose | Authorship |
 | :--- | :--- | :--- |
 | `models.py` | Pydantic schemas for concepts, prerequisite edges, and diagnostic questions | AI-assisted scaffold, reviewed by author |
-| `ingest.py` | PDF (`pymupdf`), web URL (`BeautifulSoup`), and pasted-text parser | AI-assisted scaffold, reviewed by author |
+| `ingest.py` | PDF (`pymupdf`, up to 400 pages), web URL (`BeautifulSoup`), YouTube URL/timestamp parsing, and pasted-text parser | AI-assisted scaffold, reviewed by author |
 | `graph_builder.py` | Gemini structured extraction, deterministic quote verifier, cycle breaker, sample demo | AI-assisted implementation, tested live and tuned by author |
 | `cs221_engine.py` | Exact Noisy-AND Bayes Net inference, Gibbs fallback, EIG selector, Branch-and-Bound planner | AI-assisted implementation, verified via `test_engine.py` oracle tests |
 | `viz.py` | Zero-CDN interactive SVG hierarchical DAG renderer and quote inspector | AI-assisted implementation, visually QA'd by author |

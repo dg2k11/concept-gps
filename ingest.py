@@ -1,9 +1,10 @@
-"""Document ingestion for PDFs, web pages, and pasted text."""
+"""Document ingestion for PDFs, web pages, YouTube videos, and pasted text."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from urllib.parse import parse_qs, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -15,6 +16,46 @@ except ImportError:  # pragma: no cover
 
 MAX_WORDS = 120000
 MAX_PDF_PAGES = 400
+
+
+def extract_youtube_video_id(url: str) -> str | None:
+    """Extracts the 11-character YouTube video ID if `url` is a YouTube link, else None."""
+    raw = url.strip()
+    if not raw:
+        return None
+    if not re.match(r"^https?://", raw, re.IGNORECASE):
+        raw = "https://" + raw
+    parsed = urlparse(raw)
+    host = (parsed.netloc or "").lower().removeprefix("www.").removeprefix("m.")
+    vid = None
+    if host == "youtu.be":
+        parts = [p for p in parsed.path.split("/") if p]
+        vid = parts[0] if parts else None
+    elif host in ("youtube.com", "youtube-nocookie.com", "music.youtube.com"):
+        parts = [p for p in parsed.path.split("/") if p]
+        if parsed.path.rstrip("/") == "/watch":
+            vid = parse_qs(parsed.query).get("v", [None])[0]
+        elif len(parts) >= 2 and parts[0] in ("shorts", "embed", "live", "v"):
+            vid = parts[1]
+    if vid and re.match(r"^[A-Za-z0-9_-]{11}$", vid):
+        return vid
+    return None
+
+
+def canonical_youtube_url(url: str) -> str | None:
+    vid = extract_youtube_video_id(url)
+    return f"https://www.youtube.com/watch?v={vid}" if vid else None
+
+
+def timestamp_to_seconds(location: str) -> int | None:
+    """Parses 'MM:SS' or 'HH:MM:SS' from a video location string into integer seconds."""
+    m = re.search(r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})", location or "")
+    if not m:
+        return None
+    hrs = int(m.group(1) or 0)
+    mins = int(m.group(2))
+    secs = int(m.group(3))
+    return hrs * 3600 + mins * 60 + secs
 
 
 @dataclass
@@ -68,10 +109,13 @@ def ingest_pdf_bytes(pdf_bytes: bytes, filename: str = "uploaded.pdf") -> Ingest
 
 
 def ingest_url(url: str, timeout: int = 12) -> IngestedDocument:
+    raw = url.strip()
+    if raw and not re.match(r"^https?://", raw, re.IGNORECASE):
+        raw = "https://" + raw
     headers = {
         "User-Agent": "Mozilla/5.0 (compatible; ConceptGPS-CS221/1.0; +https://stanford.edu)"
     }
-    resp = requests.get(url.strip(), headers=headers, timeout=timeout)
+    resp = requests.get(raw, headers=headers, timeout=timeout)
     resp.raise_for_status()
 
     soup = BeautifulSoup(resp.text, "html.parser")
