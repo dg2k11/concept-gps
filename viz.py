@@ -52,7 +52,7 @@ def node_status(
 
 def _compute_layers(g: nx.DiGraph) -> dict[str, int]:
     """Assigns each node to its longest-path topological column (or row in TB mode)."""
-    layers: dict[str, int] = {}
+    layers = {}
     for nid in nx.topological_sort(g):
         preds = list(g.predecessors(nid))
         layers[nid] = 0 if not preds else max(layers[p] + 1 for p in preds)
@@ -72,14 +72,14 @@ def _build_svg_markup(
     not_needed_ids: set[str],
 ) -> tuple[str, int, int, list[dict]]:
     """Builds the SVG string, natural (width, height), and clickable edge metadata."""
-    buckets: dict[int, list[str]] = defaultdict(list)
+    buckets = defaultdict(list)
     for nid, depth in layers.items():
         buckets[depth].append(nid)
 
     # Stable layout: positions depend only on the graph, so boxes never jump when the route changes.
     # Roots with more descendants go first; deeper levels use barycenter ordering to reduce crossings.
     doc_order = {n.id: i for i, n in enumerate(extraction.nodes)}
-    cross_rank: dict[str, float] = {}
+    cross_rank = {}
     for depth in sorted(buckets.keys()):
         if depth == 0:
             buckets[depth].sort(key=lambda nid: (-len(nx.descendants(g, nid)), doc_order.get(nid, 0)))
@@ -107,7 +107,7 @@ def _build_svg_markup(
         svg_w = max(640, pad_x * 2 + max_breadth * node_w + (max_breadth - 1) * minor_gap)
         svg_h = max(300, pad_y * 2 + n_depths * node_h + (n_depths - 1) * major_gap)
 
-    pos: dict[str, tuple[float, float]] = {}
+    pos = {}
     for depth, nids in buckets.items():
         if orient == "LR":
             col_h = len(nids) * node_h + (len(nids) - 1) * minor_gap
@@ -124,7 +124,7 @@ def _build_svg_markup(
 
     suffix = orient.lower()
     edge_svgs = []
-    edge_meta: list[dict] = []
+    edge_meta = []
     for e_idx, e in enumerate(extraction.edges):
         if e.source not in pos or e.target not in pos:
             continue
@@ -284,7 +284,7 @@ def recommended_iframe_height(extraction: ConceptGraphExtraction) -> int:
     """Sizes the iframe so the map, legend, and details panel all show without inner scrolling."""
     g = build_nx_dag(extraction)
     layers = _compute_layers(g)
-    buckets: dict[int, int] = defaultdict(int)
+    buckets = defaultdict(int)
     for depth in layers.values():
         buckets[depth] += 1
     n_depths = max(len(buckets), 1)
@@ -297,42 +297,6 @@ def recommended_iframe_height(extraction: ConceptGraphExtraction) -> int:
         scale = 0.95
     canvas_h = min(int(natural_h * max(scale, 0.95)) + 40, 560)
     return canvas_h + LEGEND_H + INSPECTOR_H + 6
-
-
-def build_study_notes_markdown(
-    extraction: ConceptGraphExtraction,
-    ordered_ids: list[str],
-    goal_mode: str,
-    total_minutes: int,
-    done_ids: set[str] | None = None,
-) -> str:
-    """Formats the personalized ConceptGPS study route as clean downloadable Markdown notes."""
-    done = done_ids or set()
-    node_map = {n.id: n for n in extraction.nodes}
-    lines = [
-        f"# {extraction.doc_title}",
-        "",
-        f"**Goal:** {goal_mode} ({len(ordered_ids)} steps, {total_minutes} min)",
-        "",
-        f"> {extraction.doc_thesis}",
-        "",
-        "## Personalized Study Plan",
-        "",
-    ]
-    for idx, nid in enumerate(ordered_ids, start=1):
-        n = node_map[nid]
-        mark = " (done)" if nid in done else ""
-        lines.extend(
-            [
-                f"### Step {idx}: {n.title} ({n.read_minutes} min){mark}",
-                n.summary,
-                "",
-                f"- **In practice:** {n.example}",
-                f'- **Source ({n.source_location}):** "{n.source_quote}"',
-                "",
-            ]
-        )
-    return "\n".join(lines)
 
 
 def render_concept_dag_html(
@@ -358,7 +322,7 @@ def render_concept_dag_html(
         n.id: node_status(n.id, marginals.get(n.id, 0.5), path_set, done, inferred) for n in extraction.nodes
     }
 
-    not_needed_ids: set[str] = set()
+    not_needed_ids = set()
     if focus_node_id and focus_node_id in g:
         needed = nx.ancestors(g, focus_node_id) | {focus_node_id}
         not_needed_ids = {n.id for n in extraction.nodes if n.id not in needed}
@@ -372,7 +336,7 @@ def render_concept_dag_html(
         orient="TB", focus_node_id=focus_node_id, not_needed_ids=not_needed_ids,
     )
 
-    details_map: dict[str, dict] = {}
+    details_map = {}
     for n in extraction.nodes:
         status = status_of[n.id]
         preds = [node_title_by_id[p] for p in g.predecessors(n.id) if p in node_title_by_id]

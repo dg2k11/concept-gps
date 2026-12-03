@@ -76,7 +76,7 @@ def gather_notes(
     """Collects everything the notes show, in route order."""
     done = done_ids or set()
     node_by_id = {n.id: n for n in extraction.nodes}
-    parents: dict[str, list[str]] = {n.id: [] for n in extraction.nodes}
+    parents = {n.id: [] for n in extraction.nodes}
     for e in extraction.edges:
         if e.target in parents and e.source in node_by_id:
             parents[e.target].append(node_by_id[e.source].title)
@@ -132,9 +132,7 @@ def _byline(notes: StudyNotes) -> str:
     return f"Study notes from ConceptGPS  ·  {notes.source_label}  ·  {date.today():%B %-d, %Y}"
 
 
-# ---------------------------------------------------------------------------
 # Word
-# ---------------------------------------------------------------------------
 def _add_hyperlink(paragraph, url: str, text: str) -> None:
     r_id = paragraph.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
     link = OxmlElement("w:hyperlink")
@@ -214,9 +212,7 @@ def build_notes_docx(notes: StudyNotes) -> bytes:
     return buf.getvalue()
 
 
-# ---------------------------------------------------------------------------
 # PDF
-# ---------------------------------------------------------------------------
 class _NotesPDF(FPDF):
     def footer(self) -> None:
         self.set_y(-13)

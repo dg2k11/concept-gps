@@ -87,9 +87,7 @@ SOURCE_LABELS = {
 ss = st.session_state
 
 
-# ---------------------------------------------------------------------------
 # Session state and callbacks
-# ---------------------------------------------------------------------------
 def _init_state() -> None:
     defaults = {
         "view": "landing",
@@ -230,8 +228,8 @@ def _keep_going() -> None:
 
 def _quiz_known_ids(ext) -> set[str]:
     """Ideas the reader answered right, with no missed question on the same idea."""
-    right: set[str] = set()
-    wrong: set[str] = set()
+    right = set()
+    wrong = set()
     for q in ext.questions:
         if q.id in ss.quiz_answers:
             (right if ss.quiz_answers[q.id] else wrong).add(q.concept_id)
@@ -272,9 +270,7 @@ def _reset_quiz() -> None:
     ss.gaps_caught = 0
 
 
-# ---------------------------------------------------------------------------
 # Secrets and errors
-# ---------------------------------------------------------------------------
 def _resolve_secret(candidate_names: tuple[str, ...]) -> str:
     """Loads a secret from environment variables or Streamlit Secrets (top-level or nested)."""
     for name in candidate_names:
@@ -346,9 +342,7 @@ MISSING_KEY_MSG = (
 )
 
 
-# ---------------------------------------------------------------------------
 # Building maps: one queued request, honest progress, safe if interrupted
-# ---------------------------------------------------------------------------
 BUILD_LABELS = {
     "pdf": "Building your map from {name}",
     "url": "Building your map from the link",
@@ -467,9 +461,7 @@ def _run_pending_build() -> None:
     st.rerun()
 
 
-# ---------------------------------------------------------------------------
 # Landing page: one obvious place to start, one button to build
-# ---------------------------------------------------------------------------
 def render_landing() -> None:
     st.markdown("<style>.block-container { max-width: 1180px; }</style>", unsafe_allow_html=True)
     nonce = int(ss.uploader_nonce)
@@ -556,9 +548,7 @@ def render_landing() -> None:
             _run_pending_build()
 
 
-# ---------------------------------------------------------------------------
 # Workspace: plan your route, see it on the map, then study step by step
-# ---------------------------------------------------------------------------
 def _render_quiz(ext, weights: dict[str, float]) -> None:
     if ss.last_feedback:
         was_right, message = ss.last_feedback
@@ -772,7 +762,7 @@ def render_workspace() -> None:
         unsafe_allow_html=True,
     )
 
-    # ---- 1. Plan your route ----
+    # 1. Plan your route
     # Section titles carry no extra subtitle: the labels inside each card already say what to do
     st.markdown(section_html(1, "Plan your route"), unsafe_allow_html=True)
     with st.container(border=True, key="plan_card"):
@@ -980,7 +970,7 @@ def render_workspace() -> None:
         ):
             _render_quiz(ext, weights)
 
-    # ---- 2. Your route ----
+    # 2. Your route
     st.markdown(section_html(2, "Your route"), unsafe_allow_html=True)
     st.markdown(
         route_summary_html(
@@ -1011,7 +1001,7 @@ def render_workspace() -> None:
     else:
         components.html(dag_html, height=map_height + 14, scrolling=True)
 
-    # ---- 3. Study step by step ----
+    # 3. Study step by step
     st.markdown(section_html(3, "Study step by step"), unsafe_allow_html=True)
     steps = plan.ordered_ids
     remaining_unknown = [
@@ -1127,9 +1117,7 @@ def render_workspace() -> None:
     _render_feedback(ext, plan, goal_mode, budget_minutes, marginals)
 
 
-# ---------------------------------------------------------------------------
 # Private researcher dashboard (?admin=1)
-# ---------------------------------------------------------------------------
 def _render_researcher_view() -> None:
     """Private researcher dashboard shown only at `?admin=1` with a private server-side passcode."""
     st.title("ConceptGPS — Researcher Dashboard")
@@ -1213,9 +1201,7 @@ def _render_researcher_view() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
 # Router
-# ---------------------------------------------------------------------------
 _init_state()
 
 if str(st.query_params.get("admin", "")).strip().lower() in ("1", "true", "yes"):

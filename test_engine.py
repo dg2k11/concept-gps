@@ -36,7 +36,7 @@ from ingest import (
     timestamp_to_seconds,
 )
 from models import ConceptGraphExtraction, ConceptNode, DiagnosticQuestion, PrereqEdge
-from viz import build_study_notes_markdown, recommended_iframe_height, render_concept_dag_html
+from viz import recommended_iframe_height, render_concept_dag_html
 
 
 def brute_force_oracle(extraction, marginals, weights, budget):
@@ -71,7 +71,7 @@ def main() -> None:
         "notes_export.py", "app.py",
     ):
         py_compile.compile(str(root / fname), doraise=True)
-    print("[PASS] All 9 Python files compile cleanly.")
+    print("[PASS] All 9 app Python files compile cleanly.")
 
     # 1. Demo graph & quote grounding
     ext, text = load_demo_graph()
@@ -232,10 +232,6 @@ def main() -> None:
     )
     assert "Known \u00b7 skipped" in html_mix and "Done \u00b7" in html_mix
     assert "Probably known \u00b7 skipped" in html_mix and "which builds on this" in html_mix
-    notes_md = build_study_notes_markdown(
-        ext, plan_demo.ordered_ids, "Get the big picture fast", plan_demo.total_minutes, done_ids={plan_demo.ordered_ids[0]}
-    )
-    assert "## Personalized Study Plan" in notes_md and "In practice:" in notes_md and "(done)" in notes_md
     html_yt = render_concept_dag_html(
         ext, m_base, plan_demo.ordered_ids, source_type="youtube", source_url="https://www.youtube.com/watch?v=aircAruvnKk"
     )
@@ -500,7 +496,7 @@ def run_app_journey(root: Path, text_pdf: bytes) -> None:
     import ingest as ingest_mod
     import study_store
 
-    calls: list[tuple[str, str]] = []
+    calls = []
 
     def fake_extract(source_text, api_key, model_name=None):
         calls.append(("text", source_text))

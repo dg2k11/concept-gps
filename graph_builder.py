@@ -76,8 +76,8 @@ def verify_source_quotes(
 def enforce_dag(extraction: ConceptGraphExtraction) -> tuple[ConceptGraphExtraction, int]:
     """Removes invalid edges and breaks any cycles by dropping the lowest-confidence edge."""
     valid_ids = {n.id for n in extraction.nodes}
-    seen_pairs: set[tuple[str, str]] = set()
-    clean_edges: list[PrereqEdge] = []
+    seen_pairs = set()
+    clean_edges = []
     for e in extraction.edges:
         if e.source in valid_ids and e.target in valid_ids and e.source != e.target:
             if (e.source, e.target) not in seen_pairs:
@@ -135,7 +135,7 @@ def extract_concept_graph_from_youtube(
     from google.genai import types
 
     client = genai.Client(api_key=api_key.strip())
-    cfg_kwargs: dict = {
+    cfg_kwargs = {
         "response_mime_type": "application/json",
         "response_schema": ConceptGraphExtraction,
         "temperature": 0.2,
@@ -176,7 +176,7 @@ def extract_concept_graph(
     from google.genai import types
 
     client = genai.Client(api_key=api_key.strip())
-    cfg_kwargs: dict = {
+    cfg_kwargs = {
         "response_mime_type": "application/json",
         "response_schema": ConceptGraphExtraction,
         "temperature": 0.2,
@@ -197,9 +197,7 @@ def extract_concept_graph(
     return extraction, cycles_broken
 
 
-# ---------------------------------------------------------------------------
 # Built-in Sample Article (lets anyone test ConceptGPS without an API key)
-# ---------------------------------------------------------------------------
 
 SAMPLE_ARTICLE_TEXT = """[Section 1: Why Plans Miss Reality]
 Most project plans fail not because teams lack skill, but because planners evaluate their project from the inside view. The inside view focuses on the unique details of the current plan and assumes every step will unfold smoothly. In contrast, the outside view starts by asking how long similar past projects actually took. Ignoring the outside view produces base-rate neglect, where a team discounts historical completion rates in favor of an optimistic story.

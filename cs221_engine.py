@@ -81,7 +81,7 @@ def goal_weights(
     """Assigns per-concept utility weights tailored to the reader's selected goal."""
     g = build_nx_dag(extraction)
     weights = {}
-    ancestors_of_focus: set[str] = set()
+    ancestors_of_focus = set()
     if focus_node_id and focus_node_id in g:
         ancestors_of_focus = nx.ancestors(g, focus_node_id) | {focus_node_id}
 
@@ -152,7 +152,7 @@ def default_focus_node(extraction: ConceptGraphExtraction) -> str | None:
     topo = list(nx.topological_sort(g))
     if not topo:
         return extraction.nodes[0].id
-    depths: dict[str, int] = {}
+    depths = {}
     for nid in topo:
         preds = list(g.predecessors(nid))
         depths[nid] = 0 if not preds else max(depths[p] + 1 for p in preds)
@@ -233,7 +233,7 @@ def compute_exact_marginals(
     rating_likes = [RATING_LIKELIHOOD.get(self_ratings.get(nid, "Shaky"), (0.50, 0.50)) for nid in node_ids]
 
     q_by_id = {q.id: q for q in extraction.questions}
-    obs_by_idx: dict[int, list[bool]] = {}
+    obs_by_idx = {}
     for qid, is_correct in quiz_answers.items():
         if qid in q_by_id and q_by_id[qid].concept_id in idx_of:
             c_idx = idx_of[q_by_id[qid].concept_id]
@@ -306,7 +306,7 @@ def rank_diagnostic_questions(
     current_m = compute_exact_marginals(extraction, self_ratings, quiz_answers)
     base_entropy = sum(weights.get(nid, 1.0) * _binary_entropy(p) for nid, p in current_m.items())
 
-    recs: list[QuestionRecommendation] = []
+    recs = []
     for q in unanswered:
         p_master = current_m[q.concept_id]
         p_correct = p_master * (1.0 - QUIZ_SLIP) + (1.0 - p_master) * QUIZ_GUESS
@@ -334,7 +334,7 @@ def rank_diagnostic_questions(
 def _count_prereq_violations(
     ordered_ids: list[str], g: nx.DiGraph, marginals: dict[str, float]
 ) -> int:
-    seen: set[str] = set()
+    seen = set()
     violations = 0
     for nid in ordered_ids:
         for parent in g.predecessors(nid):
@@ -358,7 +358,7 @@ def plan_reading_path(
          and ordered before v.
     """
     g = build_nx_dag(extraction)
-    node_map: dict[str, ConceptNode] = {n.id: n for n in extraction.nodes}
+    node_map = {n.id: n for n in extraction.nodes}
     topo = list(nx.topological_sort(g))
 
     # Candidate pool: relevant unmastered concepts (or all relevant positive-weight nodes if mastered)
@@ -373,8 +373,8 @@ def plan_reading_path(
     gains = [weights.get(nid, 1.0) * (1.0 - marginals.get(nid, 0.5)) for nid in candidates]
 
     # Required unmastered ancestors and descendants inside `candidates`
-    req_ancestors: list[int] = []
-    desc_masks: list[int] = []
+    req_ancestors = []
+    desc_masks = []
     for nid in candidates:
         amask = 0
         for anc in nx.ancestors(g, nid):
@@ -441,7 +441,7 @@ def plan_reading_path(
     selected_set = {candidates[i] for i in range(n) if (best_mask >> i) & 1}
     # Order selected concepts topologically, prioritizing highest descendant/node utility first
     sub_g = g.subgraph(selected_set).copy()
-    ordered_ids: list[str] = []
+    ordered_ids = []
     ready = [nid for nid in sub_g.nodes if sub_g.in_degree(nid) == 0]
     while ready:
         ready.sort(
@@ -471,7 +471,7 @@ def plan_reading_path(
                 lin_cand_gain += node_gain
 
     # Baseline 2: Greedy by gain/minute ignoring prerequisites
-    greedy_ids: list[str] = []
+    greedy_ids = []
     g_time, g_gain = 0, 0.0
     for i in order:
         if g_time + times[i] <= budget_minutes:

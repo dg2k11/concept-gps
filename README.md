@@ -86,4 +86,4 @@ Per the [CS221 Impact Track Guidelines](https://stanford-cs221.github.io/autumn2
 | `run.sh` | Local startup script loading `.env.local` and launching Streamlit on port 8501 | AI-assisted shell helper, run by author |
 | `requirements.txt` | Python package dependency list | AI-assisted config, verified by author |
 | `.streamlit/config.toml` | Streamlit theme and 50 MB upload limit configuration | AI-assisted config |
-| `report/final_template.tex` & `report/references.bib` | Official ICLR 2026 Final Report LaTeX scaffold (zero AI prose), verified BibTeX citations, architecture figure, and screenshots (`report/figures/`) | AI-assisted LaTeX formatting & citation lookup; all report prose written by author |
+| `report/final_template.tex` & `report/references.bib` | Official ICLR 2026 Final Report LaTeX source formatted from the author's draft, verified BibTeX citations, architecture diagram, benchmark plots, and UI screenshots (`report/figures/`) | AI-assisted LaTeX formatting & citation lookup; all report prose written by author |

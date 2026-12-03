@@ -134,7 +134,7 @@ def backup_status(st_secrets: Any = None) -> dict[str, Any]:
     gist_id = _secret_or_env("STUDY_GIST_ID", st_secrets)
     token = _secret_or_env("STUDY_GH_TOKEN", st_secrets)
     webhook = _secret_or_env("STUDY_WEBHOOK_URL", st_secrets)
-    status: dict[str, Any] = {"state": "off", "detail": "", "backup_rows": 0, "webhook": bool(webhook)}
+    status = {"state": "off", "detail": "", "backup_rows": 0, "webhook": bool(webhook)}
     if not gist_id or not token:
         missing = " and ".join(name for name, val in (("STUDY_GIST_ID", gist_id), ("STUDY_GH_TOKEN", token)) if not val)
         status["detail"] = f"{missing} not set"
@@ -204,8 +204,8 @@ def save_response(row: dict[str, Any], st_secrets: Any = None) -> tuple[int, dic
 
     all_rows = load_all_responses(st_secrets=st_secrets, include_remote=True)
     # Deduplicate by (submitted_at_utc, participant_id) when merging local + remote
-    seen: set[tuple[str, str]] = set()
-    merged: list[dict[str, Any]] = []
+    seen = set()
+    merged = []
     for r in all_rows:
         key = (str(r.get("submitted_at_utc", "")), str(r.get("participant_id", "")))
         if key not in seen:
@@ -223,7 +223,7 @@ def load_all_responses(
     st_secrets: Any = None, include_remote: bool = True
 ) -> list[dict[str, Any]]:
     """Returns all saved anonymized responses from local SQLite (merged with Gist if configured)."""
-    local_rows: list[dict[str, Any]] = []
+    local_rows = []
     conn = _get_conn()
     try:
         rows = conn.execute("SELECT payload_json FROM responses ORDER BY id ASC").fetchall()
@@ -242,8 +242,8 @@ def load_all_responses(
     gh_token = _secret_or_env("STUDY_GH_TOKEN", st_secrets)
     remote_rows = _load_from_github_gist(gist_id, gh_token)
 
-    seen: set[tuple[str, str]] = set()
-    merged: list[dict[str, Any]] = []
+    seen = set()
+    merged = []
     for r in remote_rows + local_rows:
         key = (str(r.get("submitted_at_utc", "")), str(r.get("participant_id", "")))
         if key not in seen:
