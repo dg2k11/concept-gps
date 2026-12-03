@@ -84,18 +84,18 @@ def goal_weights(
     for node in extraction.nodes:
         out_reach = len(nx.descendants(g, node.id))
         if goal_mode in ("Core thesis fast", "Get the big picture fast"):
-            # Favor high-importance nodes and hubs that unlock other concepts
-            w = node.importance * (1.0 + 0.12 * out_reach)
+            # Favor highest-impact thesis concepts and central hubs
+            w = (node.importance ** 1.6) * (1.0 + 0.18 * out_reach)
         elif goal_mode in ("Deep mastery", "Learn it thoroughly"):
-            # Weight all concepts more evenly, with modest bonus for foundational hubs
-            w = 0.5 + 0.5 * node.importance + 0.08 * out_reach
+            # Balance every topic evenly for comprehensive end-to-end mastery
+            w = 0.70 + 0.30 * node.importance + 0.05 * out_reach
         elif goal_mode in ("Understand a specific concept", "Focus on one specific idea") and ancestors_of_focus:
             if node.id == focus_node_id:
-                w = 2.5
+                w = 3.0
             elif node.id in ancestors_of_focus:
-                w = 1.4
+                w = 1.6
             else:
-                w = 0.15 * node.importance
+                w = 0.0
         else:
             w = node.importance
         weights[node.id] = round(w, 4)
@@ -292,9 +292,11 @@ def plan_reading_path(
     node_map: dict[str, ConceptNode] = {n.id: n for n in extraction.nodes}
     topo = list(nx.topological_sort(g))
 
-    # Candidate pool: concepts not yet mastered (or include all if everything is green)
-    unmastered = [nid for nid in topo if marginals.get(nid, 0.5) < MASTERY_THRESHOLD]
-    candidates = unmastered if unmastered else topo
+    # Candidate pool: relevant unmastered concepts (or all relevant positive-weight nodes if mastered)
+    positive = [nid for nid in topo if weights.get(nid, 1.0) > 0.0]
+    pool = positive if positive else topo
+    unmastered = [nid for nid in pool if marginals.get(nid, 0.5) < MASTERY_THRESHOLD]
+    candidates = unmastered if unmastered else pool
 
     idx_of = {nid: i for i, nid in enumerate(candidates)}
     n = len(candidates)

@@ -10,6 +10,7 @@ from collections import defaultdict
 import networkx as nx
 
 from cs221_engine import MASTERY_THRESHOLD, build_nx_dag
+from ingest import timestamp_to_seconds
 from models import ConceptGraphExtraction
 
 
@@ -40,6 +41,7 @@ def _build_svg_markup(
     node_title_by_id: dict[str, str],
     layers: dict[str, int],
     orient: str,
+    focus_node_id: str | None = None,
 ) -> tuple[str, int, int]:
     """Builds the SVG string plus natural (width, height) for either 'LR' or 'TB' orientation."""
     buckets: dict[int, list[str]] = defaultdict(list)
@@ -61,16 +63,16 @@ def _build_svg_markup(
             cross_rank[nid] = float(idx)
 
     node_w, node_h = 216, 98
-    major_gap = 46 if orient == "LR" else 44
-    minor_gap = 26 if orient == "LR" else 22
-    pad_x, pad_y = 18, 22
+    major_gap = 48 if orient == "LR" else 46
+    minor_gap = 28 if orient == "LR" else 24
+    pad_x, pad_y = 20, 24
 
     n_depths = max(len(buckets), 1)
     max_breadth = max((len(v) for v in buckets.values()), default=1)
 
     if orient == "LR":
         svg_w = max(840, pad_x * 2 + n_depths * node_w + (n_depths - 1) * major_gap)
-        svg_h = max(260, pad_y * 2 + max_breadth * node_h + (max_breadth - 1) * minor_gap)
+        svg_h = max(270, pad_y * 2 + max_breadth * node_h + (max_breadth - 1) * minor_gap)
     else:
         svg_w = max(640, pad_x * 2 + max_breadth * node_w + (max_breadth - 1) * minor_gap)
         svg_h = max(320, pad_y * 2 + n_depths * node_h + (n_depths - 1) * major_gap)
@@ -115,7 +117,7 @@ def _build_svg_markup(
         edge_svgs.append(
             f'<path d="M {sx:.1f} {sy:.1f} C {cx1:.1f} {cy1:.1f}, {cx2:.1f} {cy2:.1f}, {tx:.1f} {ty:.1f}" '
             f'fill="none" stroke="{stroke}" stroke-width="{width}" marker-end="{marker}" '
-            f'opacity="{0.95 if on_path else 0.78}"><title>{reason_esc}</title></path>'
+            f'opacity="{0.95 if on_path else 0.72}"><title>{reason_esc}</title></path>'
         )
 
     node_svgs = []
@@ -126,8 +128,9 @@ def _build_svg_markup(
         p = marginals.get(n.id, 0.5)
         pct = int(round(p * 100))
         on_path = n.id in path_set
+        is_focus = bool(focus_node_id and n.id == focus_node_id)
         fill, border, ink, _ = _node_palette(p, on_path)
-        stroke_w = "3.4" if on_path else "2.0"
+        stroke_w = "3.2" if on_path else "1.8"
 
         lines = textwrap.wrap(n.title, width=19)[:2]
         if len(lines) == 1:
@@ -141,6 +144,20 @@ def _build_svg_markup(
                 f'fill="{ink}">{html.escape(lines[0])}</text>'
                 f'<text x="{x + 14:.1f}" y="{y + 50:.1f}" font-size="16" font-weight="700" '
                 f'fill="{ink}">{html.escape(lines[1])}</text>'
+            )
+
+        focus_halo = ""
+        focus_badge = ""
+        if is_focus:
+            focus_halo = (
+                f'<rect x="{x - 5:.1f}" y="{y - 5:.1f}" width="{node_w + 10}" height="{node_h + 10}" '
+                f'rx="16" fill="none" stroke="#f59e0b" stroke-width="2.4" opacity="0.95" />'
+            )
+            focus_badge = (
+                f'<rect x="{x + 10:.1f}" y="{y - 11:.1f}" width="58" height="22" rx="11" '
+                f'fill="#fef3c7" stroke="#d97706" stroke-width="1.4" />'
+                f'<text x="{x + 39:.1f}" y="{y + 4:.1f}" text-anchor="middle" '
+                f'font-size="11.5" font-weight="700" fill="#92400e">GOAL</text>'
             )
 
         step_badge = ""
@@ -165,6 +182,7 @@ def _build_svg_markup(
 
         node_svgs.append(
             f'<g class="node-card" data-id="{html.escape(n.id)}" style="cursor:pointer;">'
+            f'{focus_halo}'
             f'<rect x="{x:.1f}" y="{y:.1f}" width="{node_w}" height="{node_h}" rx="12" '
             f'fill="{fill}" stroke="{border}" stroke-width="{stroke_w}" filter="url(#shadow-{suffix})" />'
             f'{title_svg}'
@@ -176,6 +194,7 @@ def _build_svg_markup(
             f'fill="#ffffff" opacity="0.85" />'
             f'<rect x="{x + 14:.1f}" y="{y + 81:.1f}" width="{filled_w:.1f}" height="7" rx="3.5" '
             f'fill="{bar_color}" />'
+            f'{focus_badge}'
             f'{step_badge}'
             f'</g>'
         )
@@ -186,7 +205,7 @@ def _build_svg_markup(
         f'xmlns="http://www.w3.org/2000/svg">'
         f'<defs>'
         f'<filter id="shadow-{suffix}" x="-8%" y="-8%" width="116%" height="124%">'
-        f'<feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.08" />'
+        f'<feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.07" />'
         f'</filter>'
         f'<marker id="arrow-muted-{suffix}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">'
         f'<path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#94a3b8" />'
@@ -202,25 +221,27 @@ def _build_svg_markup(
 
 
 def recommended_iframe_height(extraction: ConceptGraphExtraction) -> int:
-    """Computes an uncluttered iframe height so large concept maps never get vertically crushed."""
+    """Computes an uncluttered iframe height so large concept maps and inspector details fit cleanly."""
     g = build_nx_dag(extraction)
     layers = _compute_layers(g)
     buckets: dict[int, int] = defaultdict(int)
     for depth in layers.values():
         buckets[depth] += 1
     max_rows = max(buckets.values(), default=1)
-    est_svg_h = max(360, 44 + max_rows * 98 + max(max_rows - 1, 0) * 26)
-    return min(760, max(580, est_svg_h + 235))
+    est_svg_h = max(360, 48 + max_rows * 98 + max(max_rows - 1, 0) * 28)
+    return min(820, max(630, est_svg_h + 285))
 
 
 def render_concept_dag_html(
     extraction: ConceptGraphExtraction,
     marginals: dict[str, float],
     path_ids: list[str],
-    height_px: int = 600,
+    height_px: int = 640,
     source_type: str = "text",
+    focus_node_id: str | None = None,
+    source_url: str = "",
 ) -> str:
-    """Returns a self-contained HTML + SVG interactive DAG with zoom, layout toggle, and quote inspector."""
+    """Returns a self-contained HTML + SVG interactive DAG with zoom, layout toggle, and card inspector."""
     g = build_nx_dag(extraction)
     step_of = {nid: idx + 1 for idx, nid in enumerate(path_ids)}
     path_set = set(path_ids)
@@ -228,10 +249,12 @@ def render_concept_dag_html(
     node_title_by_id = {n.id: n.title for n in extraction.nodes}
 
     svg_lr, nat_w_lr, _ = _build_svg_markup(
-        g, extraction, marginals, path_set, step_of, node_title_by_id, layers, orient="LR"
+        g, extraction, marginals, path_set, step_of, node_title_by_id, layers, orient="LR",
+        focus_node_id=focus_node_id,
     )
     svg_tb, nat_w_tb, _ = _build_svg_markup(
-        g, extraction, marginals, path_set, step_of, node_title_by_id, layers, orient="TB"
+        g, extraction, marginals, path_set, step_of, node_title_by_id, layers, orient="TB",
+        focus_node_id=focus_node_id,
     )
 
     details_map: dict[str, dict] = {}
@@ -241,6 +264,8 @@ def render_concept_dag_html(
         on_path = n.id in path_set
         _, _, _, status = _node_palette(p, on_path)
 
+        preds = [node_title_by_id[p_id] for p_id in g.predecessors(n.id) if p_id in node_title_by_id]
+        succs = [node_title_by_id[s_id] for s_id in g.successors(n.id) if s_id in node_title_by_id]
         unmastered_parents = [
             node_title_by_id[p_id]
             for p_id in g.predecessors(n.id)
@@ -248,11 +273,23 @@ def render_concept_dag_html(
         ]
         later_note = ""
         if not on_path and p < MASTERY_THRESHOLD:
-            if unmastered_parents:
-                prereq_preview = ", ".join(unmastered_parents[:2])
-                later_note = f"Builds on {prereq_preview}. Finish earlier steps or raise your time budget to unlock."
-            else:
-                later_note = "Outside your current time budget. Raise the time slider to include this step."
+            if focus_node_id and focus_node_id in node_title_by_id and n.id != focus_node_id:
+                anc_focus = nx.ancestors(g, focus_node_id) | {focus_node_id}
+                if n.id not in anc_focus:
+                    later_note = f"Not required for your current goal ({node_title_by_id[focus_node_id]})."
+            if not later_note:
+                if unmastered_parents:
+                    prereq_preview = ", ".join(unmastered_parents[:2])
+                    later_note = f"Builds on {prereq_preview}. Raise your time slider to unlock it."
+                else:
+                    later_note = "Outside your current time budget. Raise the time slider to include this step."
+
+        yt_jump_url = ""
+        if source_type == "youtube" and source_url:
+            secs = timestamp_to_seconds(n.source_location)
+            if secs is not None:
+                sep = "&" if "?" in source_url else "?"
+                yt_jump_url = f"{source_url}{sep}t={secs}s"
 
         details_map[n.id] = {
             "title": n.title,
@@ -260,17 +297,30 @@ def render_concept_dag_html(
             "mastery": f"{pct}% familiar ({status})",
             "read_minutes": n.read_minutes,
             "summary": n.summary,
+            "example": n.example,
             "quote": n.source_quote,
             "verified": n.quote_verified,
             "step": step_of.get(n.id),
+            "is_focus": bool(focus_node_id and n.id == focus_node_id),
             "later_note": later_note,
+            "builds_on": ", ".join(preds[:3]),
+            "unlocks": ", ".join(succs[:3]),
+            "yt_url": yt_jump_url,
         }
 
     details_json = json.dumps(details_map)
-    default_id = path_ids[0] if path_ids else (extraction.nodes[0].id if extraction.nodes else "")
+    if focus_node_id and focus_node_id in details_map:
+        default_id = focus_node_id
+    else:
+        default_id = path_ids[0] if path_ids else (extraction.nodes[0].id if extraction.nodes else "")
     is_video_js = "true" if source_type == "youtube" else "false"
     min_readable_w = min(nat_w_lr, 860)
-    canvas_max_h = max(380, height_px - 175)
+    canvas_max_h = max(360, height_px - 220)
+    focus_chip = (
+        '<span><span class="dot" style="background:#fef3c7;border:2px solid #d97706;"></span><b>GOAL</b> Focused target</span>'
+        if focus_node_id
+        else ""
+    )
 
     return f"""<!DOCTYPE html>
 <html>
@@ -278,36 +328,41 @@ def render_concept_dag_html(
   <meta charset="utf-8" />
   <style>
     * {{ box-sizing: border-box; }}
-    body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: transparent; color: #0f172a; }}
-    .wrap {{ border: 1px solid #cbd5e1; border-radius: 14px; background: #ffffff; overflow: hidden; }}
-    .legend {{ display: flex; flex-wrap: wrap; gap: 12px 16px; font-size: 13px; color: #334155; padding: 10px 14px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; align-items: center; }}
-    .dot {{ display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }}
+    body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif; background: transparent; color: #0f172a; }}
+    .wrap {{ border: 1px solid #e2e8f0; border-radius: 16px; background: #ffffff; overflow: hidden; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); }}
+    .legend {{ display: flex; flex-wrap: wrap; gap: 10px 16px; font-size: 13px; color: #334155; padding: 11px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; align-items: center; }}
+    .dot {{ display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }}
     .controls {{ margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }}
-    .ctrl-btn {{ border: 1px solid #cbd5e1; background: #ffffff; color: #1e293b; border-radius: 7px; padding: 4px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; }}
-    .ctrl-btn:hover {{ background: #f1f5f9; }}
+    .ctrl-btn {{ border: 1px solid #cbd5e1; background: #ffffff; color: #1e293b; border-radius: 8px; padding: 4px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all 0.15s ease; }}
+    .ctrl-btn:hover {{ background: #f1f5f9; border-color: #94a3b8; }}
     .ctrl-btn.active {{ background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; }}
-    .canvas {{ width: 100%; max-height: {canvas_max_h}px; padding: 12px 10px; overflow: auto; background: #ffffff; }}
+    .canvas {{ width: 100%; max-height: {canvas_max_h}px; padding: 14px 12px; overflow: auto; background-color: #fcfcfd; background-image: radial-gradient(#e2e8f0 1px, transparent 1px); background-size: 20px 20px; }}
     .dag-pane {{ display: none; }}
     .dag-pane.active {{ display: block; }}
     .dag-svg {{ height: auto; display: block; margin: 0 auto; }}
-    .node-card:hover rect:first-child {{ filter: brightness(0.96); }}
-    .node-card.active rect:first-child {{ stroke-dasharray: none; filter: drop-shadow(0 0 7px rgba(29,78,216,0.30)); }}
-    .inspector {{ padding: 12px 16px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 14px; line-height: 1.5; min-height: 92px; }}
-    .ins-head {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }}
-    .ins-title {{ font-weight: 700; font-size: 16px; color: #0f172a; }}
-    .pill {{ font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: #e2e8f0; color: #1e293b; }}
+    .node-card:hover rect:first-of-type {{ filter: brightness(0.97); }}
+    .node-card.active rect:first-of-type {{ filter: drop-shadow(0 0 8px rgba(29,78,216,0.28)); }}
+    .inspector {{ padding: 14px 18px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 14px; line-height: 1.5; }}
+    .ins-head {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 7px; }}
+    .ins-title {{ font-weight: 700; font-size: 16.5px; color: #0f172a; letter-spacing: -0.01em; }}
+    .pill {{ font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #e2e8f0; color: #1e293b; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }}
     .pill-ok {{ background: #dcfce7; color: #166534; }}
     .pill-warn {{ background: #fef3c7; color: #92400e; }}
     .pill-path {{ background: #dbeafe; color: #1d4ed8; }}
-    .ins-quote {{ color: #475569; font-style: italic; margin-top: 6px; font-size: 13.5px; }}
+    .pill-goal {{ background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }}
+    .ins-summary {{ color: #1e293b; margin-bottom: 6px; }}
+    .ins-ex {{ background: #ffffff; border: 1px solid #e2e8f0; border-left: 3px solid #2563eb; border-radius: 0 8px 8px 0; padding: 6px 10px; margin-top: 6px; font-size: 13px; color: #334155; }}
+    .ins-meta-row {{ display: flex; flex-wrap: wrap; gap: 14px; margin-top: 7px; font-size: 12.5px; color: #475569; }}
+    .ins-quote {{ color: #475569; font-style: italic; margin-top: 8px; padding-left: 10px; border-left: 3px solid #cbd5e1; font-size: 13px; }}
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="legend">
-      <span><span class="dot" style="background:#eff6ff;border:2.5px solid #1d4ed8;"></span><b>#1, #2...</b> In your plan (focus here)</span>
+      <span><span class="dot" style="background:#eff6ff;border:2.5px solid #1d4ed8;"></span><b>#1, #2...</b> In your plan</span>
       <span><span class="dot" style="background:#dcfce7;border:2px solid #15803d;"></span>Already know (skipped)</span>
-      <span><span class="dot" style="background:#f8fafc;border:2px solid #94a3b8;"></span>Saved for later (outside budget)</span>
+      <span><span class="dot" style="background:#f8fafc;border:2px solid #94a3b8;"></span>Saved for later</span>
+      {focus_chip}
       <div class="controls">
         <button id="btn-orient" class="ctrl-btn" title="Switch between left-to-right and top-to-bottom view">Top-to-Bottom View</button>
         <button id="btn-zoom-out" class="ctrl-btn" title="Zoom out">&minus;</button>
@@ -339,23 +394,34 @@ def render_concept_dag_html(
         el.classList.toggle("active", el.getAttribute("data-id") === id);
       }});
       const stepPill = d.step ? `<span class="pill pill-path">Step #${{d.step}} in your plan</span>` : "";
+      const goalPill = d.is_focus ? `<span class="pill pill-goal">Target Goal</span>` : "";
       const locLabel = IS_VIDEO ? `Video at ${{escHtml(d.location)}}` : `Quoted from ${{escHtml(d.location)}}`;
       const warnLabel = IS_VIDEO ? `Check video (${{escHtml(d.location)}})` : `Check source (${{escHtml(d.location)}})`;
-      const qPill = d.verified
+      let qPill = d.verified
         ? `<span class="pill pill-ok">${{locLabel}}</span>`
         : `<span class="pill pill-warn">${{warnLabel}}</span>`;
-      const laterLine = d.later_note
-        ? `<div style="margin-top:4px;font-size:13px;color:#475569;">${{escHtml(d.later_note)}}</div>`
+      if (d.yt_url) {{
+        qPill = `<a class="pill pill-ok" href="${{escHtml(d.yt_url)}}" target="_blank" rel="noopener">&#9654; ${{locLabel}}</a>`;
+      }}
+      const exBlock = d.example
+        ? `<div class="ins-ex"><b>In practice:</b> ${{escHtml(d.example)}}</div>`
         : "";
+      const connParts = [];
+      if (d.builds_on) connParts.push(`<b>Builds on:</b> ${{escHtml(d.builds_on)}}`);
+      if (d.unlocks) connParts.push(`<b>Unlocks:</b> ${{escHtml(d.unlocks)}}`);
+      if (d.later_note) connParts.push(`<span style="color:#b45309;font-weight:500;">${{escHtml(d.later_note)}}</span>`);
+      const metaRow = connParts.length ? `<div class="ins-meta-row">${{connParts.join(" &bull; ")}}</div>` : "";
       document.getElementById("inspector").innerHTML =
         `<div class="ins-head">` +
           `<span class="ins-title">${{escHtml(d.title)}}</span>` +
+          goalPill +
           stepPill +
           `<span class="pill">${{escHtml(d.mastery)}} &bull; ${{d.read_minutes}} min</span>` +
           qPill +
         `</div>` +
-        `<div>${{escHtml(d.summary)}}</div>` +
-        laterLine +
+        `<div class="ins-summary">${{escHtml(d.summary)}}</div>` +
+        exBlock +
+        metaRow +
         `<div class="ins-quote">&ldquo;${{escHtml(d.quote)}}&rdquo;</div>`;
     }}
 

@@ -161,21 +161,35 @@ def main() -> None:
         assert plan.total_minutes <= budget
     print("[PASS] Branch-and-Bound matched exact 2^N brute-force oracle on 30/30 random DAGs with 0 violations.")
 
-    # 7. Interactive HTML visualization check (text + YouTube modes) & coverage_pct
+    # 7. Interactive HTML visualization check (text + YouTube modes) & coverage_pct + goal isolation
     w_friendly = goal_weights(ext, "Get the big picture fast")
     assert w_friendly == w, "Friendly goal label should match legacy weights"
     plan_demo = plan_reading_path(ext, m_base, w_friendly, budget_minutes=10)
+    plan_thorough = plan_reading_path(ext, m_base, goal_weights(ext, "Learn it thoroughly"), budget_minutes=19)
+    plan_focus_anchor = plan_reading_path(
+        ext, m_base, goal_weights(ext, "Focus on one specific idea", focus_node_id="anchoring"), budget_minutes=10
+    )
+    plan_focus_premortem = plan_reading_path(
+        ext, m_base, goal_weights(ext, "Focus on one specific idea", focus_node_id="pre_mortem"), budget_minutes=14
+    )
+    assert len(plan_thorough.ordered_ids) == len(ext.nodes)
+    assert plan_focus_anchor.ordered_ids == ["anchoring"], f"Expected isolated focus path, got {plan_focus_anchor.ordered_ids}"
+    assert "pre_mortem" in plan_focus_premortem.ordered_ids and "reference_class_forecasting" not in plan_focus_premortem.ordered_ids
+    assert plan_demo.ordered_ids != plan_thorough.ordered_ids
     assert 0 <= plan_demo.coverage_pct <= 100
     assert 0 <= plan_demo.linear_coverage_pct <= 100
-    html_out = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids)
+    html_out = render_concept_dag_html(ext, m_base, plan_focus_premortem.ordered_ids, focus_node_id="pre_mortem")
     assert "<svg " in html_out and "#1</text>" in html_out and "Quoted from" in html_out
-    assert "Saved for later" in html_out and "In your plan" in html_out
+    assert "Saved for later" in html_out and "In your plan" in html_out and "GOAL</text>" in html_out
     assert "Top-to-Bottom View" in html_out and recommended_iframe_height(ext) >= 580
     html_yt = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids, source_type="youtube")
     assert "Video at" in html_yt and "const IS_VIDEO = true;" in html_yt
+    app_src = (root / "app.py").read_text(encoding="utf-8")
+    assert "Under the hood: CS221" not in app_src and "Expected Information Gain" not in app_src
     print(
         f"[PASS] Self-contained SVG DAG rendered ({len(html_out)} chars), "
-        f"demo path={plan_demo.ordered_ids}, coverage={plan_demo.coverage_pct}%."
+        f"demo path={plan_demo.ordered_ids}, thorough={len(plan_thorough.ordered_ids)} steps, "
+        f"focus(pre_mortem)={plan_focus_premortem.ordered_ids}, coverage={plan_demo.coverage_pct}%."
     )
 
     # 8. YouTube URL & timestamp helpers
