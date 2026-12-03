@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import inspect
 import os
 import time
@@ -75,9 +76,8 @@ def _reset_map(
     st.session_state.submitted_id = None
 
 
-def _resolve_api_key() -> str:
-    """Loads the server-side Gemini API key from environment variables or Streamlit Secrets."""
-    candidate_names = ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY", "google_api_key", "API_KEY")
+def _resolve_secret(candidate_names: tuple[str, ...]) -> str:
+    """Loads a secret from environment variables or Streamlit Secrets (top-level or nested)."""
     for name in candidate_names:
         val = os.environ.get(name, "").strip()
         if val:
@@ -99,6 +99,73 @@ def _resolve_api_key() -> str:
     return ""
 
 
+def _resolve_api_key() -> str:
+    return _resolve_secret(("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY", "google_api_key", "API_KEY"))
+
+
+def _resolve_admin_code() -> str:
+    return _resolve_secret(("ADMIN_CODE", "admin_code", "RESEARCHER_PASSCODE", "researcher_passcode"))
+
+
+def _render_researcher_view() -> None:
+    """Private researcher dashboard shown only at `?admin=1` with a private server-side passcode."""
+    st.title("ConceptGPS — Researcher Dashboard")
+    if st.button("Back to Participant App"):
+        st.query_params.clear()
+        st.rerun()
+
+    expected_code = _resolve_admin_code()
+    if not expected_code:
+        st.warning(
+            "Researcher access is locked until you set a private passcode. "
+            "Open Streamlit Cloud → **Manage app → Settings → Secrets** and add:\n\n"
+            '`ADMIN_CODE = "your-private-passcode"`\n\n'
+            "(For local Cloudtop runs, add `ADMIN_CODE=...` to `.env.local`.)"
+        )
+        return
+
+    entered_code = st.text_input("Enter your private researcher passcode", type="password", key="admin_passcode")
+    if not entered_code:
+        st.caption("This page is hidden from regular participants and requires your private `ADMIN_CODE` secret.")
+        return
+    if not hmac.compare_digest(entered_code.strip(), expected_code):
+        st.error("Incorrect passcode.")
+        return
+
+    try:
+        secrets_obj = st.secrets
+    except Exception:
+        secrets_obj = None
+
+    all_rows = load_all_responses(st_secrets=secrets_obj, include_remote=True)
+    if st.button("Refresh Responses"):
+        st.rerun()
+
+    if not all_rows:
+        st.info("No participant submissions yet. Share your public app link (without `?admin=1`) and check back here.")
+        return
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Participants", len(all_rows))
+    avg_help = sum(float(r.get("helpfulness_rating") or 0) for r in all_rows) / len(all_rows)
+    k2.metric("Avg Usefulness", f"{avg_help:.1f} / 5")
+    avg_base = sum(float(r.get("baseline_usual_minutes") or 0) for r in all_rows) / len(all_rows)
+    avg_app = sum(float(r.get("elapsed_seconds") or 0) for r in all_rows) / (60.0 * len(all_rows))
+    base_str = f"{avg_base / 60:.1f}h" if avg_base >= 60 else f"{avg_base:.0f}m"
+    k3.metric("Usual vs. App Time", f"{base_str} vs {avg_app:.1f}m")
+    gaps_yes = sum(1 for r in all_rows if r.get("found_prereq_gap") == "Yes")
+    k4.metric("Reported Gap", f"{gaps_yes} / {len(all_rows)}")
+
+    st.dataframe(all_rows, use_container_width=True)
+    st.download_button(
+        "Download All Responses CSV",
+        data=responses_to_csv(all_rows),
+        file_name="conceptgps_all_study_responses.csv",
+        mime="text/csv",
+        type="primary",
+    )
+
+
 def _friendly_error(exc: Exception, is_youtube: bool = False) -> str:
     msg = str(exc)
     if "API_KEY_INVALID" in msg or "API key not valid" in msg:
@@ -116,6 +183,10 @@ def _friendly_error(exc: Exception, is_youtube: bool = False) -> str:
 
 
 _init_state()
+
+if str(st.query_params.get("admin", "")).strip().lower() in ("1", "true", "yes"):
+    _render_researcher_view()
+    st.stop()
 
 st.title("ConceptGPS")
 st.caption(
@@ -571,47 +642,4 @@ with tab_study:
                 secrets_obj = None
             row_id, sinks = save_response(row, st_secrets=secrets_obj)
             st.session_state.submitted_id = row_id
-            backup_note = " (synced to cloud backup)" if sinks.get("github_gist") or sinks.get("webhook") else ""
-            st.success(f"Thank you, {nick}! Your anonymized response (#{row_id}) was saved{backup_note}.")
-
-    st.divider()
-    with st.expander("Researcher Dashboard (View & Export All Submitted Responses)", expanded=False):
-        expected_code = os.environ.get("ADMIN_CODE", "").strip()
-        if not expected_code:
-            try:
-                expected_code = str(st.secrets.get("ADMIN_CODE", "")).strip()
-            except Exception:
-                expected_code = ""
-        expected_code = expected_code or "cs221"
-
-        entered_code = st.text_input("Researcher passcode", type="password", key="admin_passcode")
-        if entered_code == expected_code:
-            try:
-                secrets_obj = st.secrets
-            except Exception:
-                secrets_obj = None
-            all_rows = load_all_responses(st_secrets=secrets_obj, include_remote=True)
-            if not all_rows:
-                st.info("No participant submissions yet. Share your public app link and check back here.")
-            else:
-                k1, k2, k3, k4 = st.columns(4)
-                k1.metric("Participants", len(all_rows))
-                avg_help = sum(float(r.get("helpfulness_rating") or 0) for r in all_rows) / len(all_rows)
-                k2.metric("Avg Usefulness", f"{avg_help:.1f} / 5")
-                avg_base = sum(float(r.get("baseline_usual_minutes") or 0) for r in all_rows) / len(all_rows)
-                avg_app = sum(float(r.get("elapsed_seconds") or 0) for r in all_rows) / (60.0 * len(all_rows))
-                base_str = f"{avg_base / 60:.1f}h" if avg_base >= 60 else f"{avg_base:.0f}m"
-                k3.metric("Usual vs. App Time", f"{base_str} vs {avg_app:.1f}m")
-                gaps_yes = sum(1 for r in all_rows if r.get("found_prereq_gap") == "Yes")
-                k4.metric("Reported Gap", f"{gaps_yes} / {len(all_rows)}")
-
-                st.dataframe(all_rows, use_container_width=True)
-                st.download_button(
-                    "Download All Responses CSV",
-                    data=responses_to_csv(all_rows),
-                    file_name="conceptgps_all_study_responses.csv",
-                    mime="text/csv",
-                    type="primary",
-                )
-        elif entered_code:
-            st.error("Incorrect passcode.")
+            st.success(f"Thank you, {nick}! Your feedback has been saved privately for the researcher.")

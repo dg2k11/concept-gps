@@ -13,7 +13,7 @@ ConceptGPS turns a PDF (chapters or full books up to 400 pages / 50 MB), public 
 2. **Exact Bayesian Network Mastery Tracking (`cs221_engine.py`):** Models prerequisite dependencies with a Noisy-AND conditional probability table, user self-ratings as noisy evidence, and MCQ quiz answers with a BKT slip/guess likelihood. Exact $2^N$ inference ($N \le 15$, with Markov-blanket Gibbs sampling fallback) handles both forward damping and backward diagnostic propagation.
 3. **Active Information-Gain Quiz Selection (`cs221_engine.py`):** Ranks unanswered diagnostic questions by exact relevance-weighted Expected Information Gain across the entire DAG.
 4. **Budgeted Prerequisite-Closed Reading Path (`cs221_engine.py`):** Runs Branch-and-Bound search with an admissible fractional-knapsack upper bound to maximize expected learning gain inside the reader's time budget with zero skipped prerequisites, displayed in plain English as **Plan Coverage (%)** vs. start-to-finish reading alongside full technical metrics in the "Under the hood" panel.
-5. **Interactive Zero-CDN SVG Map & Built-In Study Capture (`viz.py`, `study_store.py`, `app.py`):** Renders a hierarchical color-coded SVG concept map with hover/click source-quote or timestamp inspection, captures anonymized participant study submissions (with voluntary CS194H-style consent, flexible Minutes/Hours baseline estimates up to 500h, and zero login) into SQLite plus optional private GitHub Gist / webhook backup, and provides a passcode-protected Researcher Dashboard with 1-click combined CSV export.
+5. **Interactive Zero-CDN SVG Map & Built-In Study Capture (`viz.py`, `study_store.py`, `app.py`):** Renders a hierarchical color-coded SVG concept map with hover/click source-quote or timestamp inspection, captures anonymized participant study submissions (with voluntary CS194H-style consent, flexible Minutes/Hours baseline estimates up to 500h, and zero login) into SQLite plus optional private GitHub Gist / webhook backup, and keeps all responses hidden from participants inside a private `?admin=1` Researcher Dashboard protected by a server-side `ADMIN_CODE` secret with 1-click CSV export.
 
 ## Run Locally
 
@@ -39,8 +39,9 @@ python3 test_engine.py
 2. In **Advanced settings → Secrets**, add:
    ```toml
    GEMINI_API_KEY = "your-gemini-api-key"
+   ADMIN_CODE = "your-private-researcher-passcode"
    ```
-3. Click **Deploy**.
+3. Click **Deploy**. View collected study responses privately at `<your-app-url>/?admin=1`.
 
 ## File Authorship Disclosure (CS221 Impact Track)
 
