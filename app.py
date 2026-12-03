@@ -13,7 +13,6 @@ import streamlit.components.v1 as components
 
 from cs221_engine import (
     MASTERY_THRESHOLD,
-    RATING_LIKELIHOOD,
     build_nx_dag,
     compute_exact_marginals,
     goal_weights,
@@ -34,13 +33,30 @@ from ingest import (
     timestamp_to_seconds,
 )
 from study_store import load_all_responses, responses_to_csv, save_response
-from viz import recommended_iframe_height, render_concept_dag_html
+from viz import build_study_notes_markdown, recommended_iframe_height, render_concept_dag_html
 
-st.set_page_config(page_title="ConceptGPS", page_icon="🧭", layout="wide")
+st.set_page_config(
+    page_title="ConceptGPS",
+    page_icon="🧭",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+# Inline geometric compass-node brand emblem (zero external assets)
+BRAND_LOGO_SVG = (
+    '<svg width="30" height="30" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">'
+    '<rect width="32" height="32" rx="9" fill="#0f172a"/>'
+    '<circle cx="9.5" cy="16" r="2.8" fill="#60a5fa"/>'
+    '<circle cx="16.5" cy="10" r="2.8" fill="#93c5fd"/>'
+    '<circle cx="22.5" cy="18.5" r="3.2" fill="#f59e0b"/>'
+    '<path d="M11.6 14.2L14.5 11.7M18.4 12.1L20.8 15.9M12.2 16.6L19.4 18.1" '
+    'stroke="#e2e8f0" stroke-width="1.8" stroke-linecap="round"/>'
+    '</svg>'
+)
 
 
 def _inject_styles() -> None:
-    """Applies clean editorial styling on top of Streamlit's light theme."""
+    """Applies clean, distraction-free editorial styling."""
     st.markdown(
         """
         <style>
@@ -49,12 +65,8 @@ def _inject_styles() -> None:
             backdrop-filter: blur(6px);
             height: 2.3rem;
           }
-          section[data-testid="stSidebar"] {
-            background-color: #f8fafc;
-            border-right: 1px solid #e2e8f0;
-          }
           .block-container {
-            padding-top: 2.2rem;
+            padding-top: 2.1rem;
             padding-left: 2.1rem;
             padding-right: 2.1rem;
             padding-bottom: 2.5rem;
@@ -70,38 +82,49 @@ def _inject_styles() -> None:
             gap: 8px;
             border-bottom: 1px solid #e2e8f0;
             padding-bottom: 8px;
-            margin-top: 6px;
-            margin-bottom: 8px;
+            margin-top: 4px;
+            margin-bottom: 10px;
           }
           div[data-baseweb="tab-highlight"] {
             display: none;
           }
           button[data-baseweb="tab"] {
-            height: 38px;
-            padding: 0 18px;
+            height: 36px;
+            padding: 0 16px;
             border-radius: 9999px;
             background: #f8fafc;
             border: 1px solid #e2e8f0;
             color: #475569;
             font-weight: 600;
             font-size: 14px;
-            transition: all 0.15s ease;
-          }
-          button[data-baseweb="tab"]:hover {
-            background: #f1f5f9;
-            color: #0f172a;
           }
           button[data-baseweb="tab"][aria-selected="true"] {
             background-color: #eff6ff;
             border-color: #93c5fd;
             color: #1d4ed8;
           }
+          .cg-topbar {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            margin-bottom: 2px;
+          }
+          .cg-wordmark {
+            font-size: 1.2rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            color: #0f172a;
+          }
+          .cg-tagline {
+            font-size: 0.88rem;
+            color: #64748b;
+          }
           .cg-hero {
             background: #ffffff;
             border: 1px solid #e2e8f0;
             border-radius: 16px;
-            padding: 18px 22px 16px 22px;
-            margin-bottom: 14px;
+            padding: 16px 20px 14px 20px;
+            margin: 6px 0 12px 0;
             box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
           }
           .cg-eyebrow-row {
@@ -109,19 +132,7 @@ def _inject_styles() -> None:
             flex-wrap: wrap;
             align-items: center;
             gap: 8px;
-            margin-bottom: 8px;
-          }
-          .cg-brand-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            background: #0f172a;
-            color: #ffffff;
-            font-size: 12px;
-            font-weight: 700;
-            letter-spacing: 0.01em;
-            padding: 3px 10px;
-            border-radius: 999px;
+            margin-bottom: 7px;
           }
           .cg-meta-pill {
             display: inline-flex;
@@ -146,6 +157,11 @@ def _inject_styles() -> None:
             padding: 3px 10px;
             border-radius: 999px;
           }
+          .cg-status-cal {
+            background: #f0fdf4;
+            color: #15803d;
+            border: 1px solid #bbf7d0;
+          }
           .cg-source-link {
             margin-left: auto;
             font-size: 12.5px;
@@ -153,11 +169,9 @@ def _inject_styles() -> None:
             color: #1d4ed8;
             text-decoration: none;
           }
-          .cg-source-link:hover {
-            text-decoration: underline;
-          }
+          .cg-source-link:hover { text-decoration: underline; }
           .cg-doc-title {
-            font-size: 1.55rem;
+            font-size: 1.5rem;
             font-weight: 750;
             letter-spacing: -0.025em;
             line-height: 1.25;
@@ -165,39 +179,89 @@ def _inject_styles() -> None:
             margin: 0 0 4px 0;
           }
           .cg-doc-thesis {
-            font-size: 0.94rem;
+            font-size: 0.93rem;
             line-height: 1.5;
             color: #475569;
-            margin: 0 0 14px 0;
+            margin: 0 0 12px 0;
+          }
+          .cg-compare-strip {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 10px 14px;
+            margin-bottom: 12px;
+          }
+          .cg-compare-head {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 12px;
+            font-weight: 600;
+            color: #475569;
+            margin-bottom: 7px;
+            gap: 8px;
+          }
+          .cg-save-pill {
+            background: #dcfce7;
+            color: #166534;
+            font-size: 11.5px;
+            font-weight: 700;
+            padding: 2px 9px;
+            border-radius: 999px;
+          }
+          .cg-bar-row {
+            display: grid;
+            grid-template-columns: 140px 1fr 120px;
+            align-items: center;
+            gap: 10px;
+            margin: 4px 0;
+            font-size: 12px;
+            color: #334155;
+          }
+          @media (max-width: 680px) {
+            .cg-bar-row { grid-template-columns: 110px 1fr 90px; }
+          }
+          .cg-track {
+            height: 8px;
+            background: #e2e8f0;
+            border-radius: 999px;
+            overflow: hidden;
+          }
+          .cg-fill-lin {
+            height: 100%;
+            background: #94a3b8;
+            border-radius: 999px;
+          }
+          .cg-fill-gps {
+            height: 100%;
+            background: linear-gradient(90deg, #2563eb, #1d4ed8);
+            border-radius: 999px;
           }
           .cg-kpi-grid {
             display: grid;
             grid-template-columns: repeat(4, minmax(0, 1fr));
             gap: 10px;
-            padding-top: 12px;
-            border-top: 1px solid #f1f5f9;
           }
           @media (max-width: 780px) {
-            .cg-kpi-grid {
-              grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
+            .cg-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           }
           .cg-kpi-item {
             background: #f8fafc;
             border: 1px solid #e2e8f0;
             border-radius: 10px;
-            padding: 9px 12px;
+            padding: 8px 12px;
           }
           .cg-kpi-label {
-            font-size: 11.5px;
-            font-weight: 600;
+            font-size: 11px;
+            font-weight: 650;
             text-transform: uppercase;
             letter-spacing: 0.04em;
             color: #64748b;
             margin-bottom: 2px;
           }
           .cg-kpi-val {
-            font-size: 1.35rem;
+            font-size: 1.25rem;
             font-weight: 750;
             color: #0f172a;
             line-height: 1.2;
@@ -207,9 +271,26 @@ def _inject_styles() -> None:
             color: #475569;
             margin-top: 2px;
           }
-          .cg-delta-pos {
-            color: #15803d;
+          .cg-trail-strip {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 12px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            margin: 6px 0 12px 0;
+            font-size: 12.5px;
+            color: #334155;
+          }
+          .cg-trail-chip {
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            color: #1e3a8a;
             font-weight: 600;
+            padding: 2px 9px;
+            border-radius: 999px;
           }
           .cg-step-head {
             display: flex;
@@ -281,6 +362,9 @@ def _init_state() -> None:
         "budget_minutes": 10,
         "last_goal_signature": None,
         "goal_mode_select": "Get the big picture fast",
+        "lock_time": False,
+        "session_completed": [],
+        "rating_backup": {},
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -289,13 +373,17 @@ def _init_state() -> None:
 
 def _clear_dynamic_widget_keys() -> None:
     for key in list(st.session_state.keys()):
-        if key.startswith(("rate_", "choice_", "focus_target_")):
+        if key.startswith(("choice_", "focus_target_", "known_pills_", "new_pills_")):
             del st.session_state[key]
 
 
-def _set_self_rating(nid: str, rating: str) -> None:
-    st.session_state.self_ratings[nid] = rating
-    st.session_state[f"rate_{nid}"] = rating
+def _sync_pill_widgets(extraction) -> None:
+    """Aligns Personalize pill widget state cleanly with `self_ratings` before rendering."""
+    doc_seq = int(st.session_state.get("doc_seq", 0))
+    known_titles = [n.title for n in extraction.nodes if st.session_state.self_ratings.get(n.id) == "Know it"]
+    new_titles = [n.title for n in extraction.nodes if st.session_state.self_ratings.get(n.id) == "New to me"]
+    st.session_state[f"known_pills_{doc_seq}"] = known_titles
+    st.session_state[f"new_pills_{doc_seq}"] = new_titles
 
 
 def _reset_map(
@@ -313,14 +401,15 @@ def _reset_map(
     st.session_state.source_url = source_url
     st.session_state.cycles_broken = cycles_broken
     st.session_state.self_ratings = {n.id: "Shaky" for n in extraction.nodes}
-    for n in extraction.nodes:
-        st.session_state[f"rate_{n.id}"] = "Shaky"
     st.session_state.quiz_answers = {}
     st.session_state.last_feedback = None
     st.session_state.session_start = time.time()
     st.session_state.gaps_caught = 0
     st.session_state.submitted_id = None
     st.session_state.last_goal_signature = None
+    st.session_state.session_completed = []
+    st.session_state.rating_backup = {}
+    _sync_pill_widgets(extraction)
 
 
 def _default_focus_node_id(extraction) -> str | None:
@@ -337,7 +426,6 @@ def _default_focus_node_id(extraction) -> str | None:
         depths[nid] = 0 if not preds else max(depths[p] + 1 for p in preds)
     max_d = max(depths.values(), default=0)
     node_map = {n.id: n for n in extraction.nodes}
-    # Prefer a rich high-importance milestone node with real prerequisites (not a trivial root)
     ranked = sorted(
         topo,
         key=lambda nid: (
@@ -384,7 +472,6 @@ def _recommended_budget_for_goal(
     if goal_mode == "Focus on one specific idea" and focus_node_id:
         chain_min, _ = _focus_chain_minutes(extraction, marginals, focus_node_id)
         return max(4, chain_min)
-    # Get the big picture fast: ~50% of unread material (high-leverage core path)
     return max(6, min(14, int(round(total_min * 0.52))))
 
 
@@ -500,7 +587,6 @@ if str(st.query_params.get("admin", "")).strip().lower() in ("1", "true", "yes")
     _render_researcher_view()
     st.stop()
 
-# Ensure initial sample graph is loaded before sidebar goal controls read it
 if st.session_state.extraction is None:
     demo_ext, demo_text = load_demo_graph()
     _reset_map(demo_ext, demo_text, cycles_broken=0, source_type="demo")
@@ -510,137 +596,152 @@ marginals_pre = compute_exact_marginals(ext, st.session_state.self_ratings, st.s
 dag_graph = build_nx_dag(ext)
 topo_order = list(nx.topological_sort(dag_graph))
 node_by_id = {n.id: n for n in ext.nodes}
+api_key = _resolve_api_key()
+model_name = DEFAULT_GEMINI_MODEL
 
 # ---------------------------------------------------------------------------
-# Sidebar: Clean Source Loader + Smart Goal & Time Controls
+# Top Bar: Brand Identity + Clean Content Switcher Popover (Full Canvas Width)
 # ---------------------------------------------------------------------------
-with st.sidebar:
-    st.markdown("### 🧭 ConceptGPS")
-    st.caption("Turn any PDF, article, or YouTube talk into a clear visual map and study path.")
-
-    api_key = _resolve_api_key()
-    model_name = DEFAULT_GEMINI_MODEL
-
-    st.markdown("##### 1. Load Content")
-    if hasattr(st, "segmented_control"):
-        input_mode = st.segmented_control(
-            "Input source",
-            ["PDF", "Link / Video", "Text"],
-            default="PDF",
-            label_visibility="collapsed",
-        ) or "PDF"
-    else:
-        input_mode = st.radio(
-            "Input source",
-            ["PDF", "Link / Video", "Text"],
-            index=0,
-            label_visibility="collapsed",
-        )
-
-    if input_mode == "PDF":
-        uploaded = st.file_uploader("Upload PDF (up to 400 pages / 50 MB)", type=["pdf"])
-        if st.button("Build My Map", type="primary", use_container_width=True, key="btn_pdf"):
-            if not api_key:
-                st.error(
-                    "Server API key is not configured yet. App owner: open Manage app → Settings → Secrets "
-                    'and save `GEMINI_API_KEY = "..."`.'
-                )
-            elif not uploaded:
-                st.error("Upload a PDF file first.")
-            else:
-                with st.spinner("Reading PDF and mapping key ideas (~6-15s)..."):
-                    try:
-                        doc = ingest_pdf_bytes(uploaded.read(), uploaded.name)
-                        new_ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
-                        _reset_map(new_ext, doc.full_text, cycles, source_type="pdf")
-                        if doc.truncated:
-                            st.info("Very long PDF was trimmed to the first 120,000 words (~400 pages).")
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(_friendly_error(exc))
-
-    elif input_mode == "Link / Video":
-        url = st.text_input(
-            "Web article or YouTube link",
-            placeholder="https://www.youtube.com/watch?v=... or article URL",
-        )
-        st.caption("Supports public web pages, essays, and public YouTube videos.")
-        if st.button("Build My Map", type="primary", use_container_width=True, key="btn_url"):
-            if not api_key:
-                st.error(
-                    "Server API key is not configured yet. App owner: open Manage app → Settings → Secrets "
-                    'and save `GEMINI_API_KEY = "..."`.'
-                )
-            elif not url.strip():
-                st.error("Paste an article or YouTube link first.")
-            else:
-                yt_url = canonical_youtube_url(url)
-                if yt_url:
-                    with st.spinner("Watching YouTube video and mapping key ideas (~12-20s)..."):
-                        try:
-                            new_ext, cycles = extract_concept_graph_from_youtube(yt_url, api_key, model_name)
-                            _reset_map(new_ext, "", cycles, source_type="youtube", source_url=yt_url)
-                            st.rerun()
-                        except Exception as exc:
-                            st.error(_friendly_error(exc, is_youtube=True))
-                else:
-                    with st.spinner("Reading web page and mapping key ideas (~6-10s)..."):
-                        try:
-                            doc = ingest_url(url)
-                            new_ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
-                            _reset_map(new_ext, doc.full_text, cycles, source_type="url", source_url=url.strip())
-                            st.rerun()
-                        except Exception as exc:
-                            st.error(_friendly_error(exc))
-
-    else:
-        pasted_title = st.text_input("Title (optional)", value="My Reading")
-        pasted = st.text_area("Paste text or transcript", height=140)
-        if st.button("Build My Map", type="primary", use_container_width=True, key="btn_text"):
-            if not api_key:
-                st.error(
-                    "Server API key is not configured yet. App owner: open Manage app → Settings → Secrets "
-                    'and save `GEMINI_API_KEY = "..."`.'
-                )
-            else:
-                yt_inline = canonical_youtube_url(pasted) if len(pasted.split()) == 1 else None
-                if yt_inline:
-                    with st.spinner("Watching YouTube video and mapping key ideas (~12-20s)..."):
-                        try:
-                            new_ext, cycles = extract_concept_graph_from_youtube(yt_inline, api_key, model_name)
-                            _reset_map(new_ext, "", cycles, source_type="youtube", source_url=yt_inline)
-                            st.rerun()
-                        except Exception as exc:
-                            st.error(_friendly_error(exc, is_youtube=True))
-                else:
-                    with st.spinner("Mapping key ideas (~6s)..."):
-                        try:
-                            doc = ingest_pasted_text(pasted, pasted_title)
-                            new_ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
-                            _reset_map(new_ext, doc.full_text, cycles, source_type="text")
-                            st.rerun()
-                        except Exception as exc:
-                            st.error(_friendly_error(exc))
-
-    if st.session_state.source_type != "demo":
-        if st.button("Reset to Sample Reading", use_container_width=True):
-            demo_ext, demo_text = load_demo_graph()
-            _reset_map(demo_ext, demo_text, cycles_broken=0, source_type="demo")
-            st.rerun()
-    else:
-        st.caption("Showing the built-in sample reading. Upload any PDF or link above.")
-
-    st.divider()
-    st.markdown("##### 2. Your Goal & Time")
-    goal_mode = st.selectbox(
-        "How do you want to learn this?",
-        ["Get the big picture fast", "Learn it thoroughly", "Focus on one specific idea"],
-        key="goal_mode_select",
+top_left, top_right = st.columns([3.4, 1.3], vertical_alignment="center")
+with top_left:
+    st.markdown(
+        f'<div class="cg-topbar">'
+        f'  {BRAND_LOGO_SVG}'
+        f'  <div>'
+        f'    <div class="cg-wordmark">ConceptGPS</div>'
+        f'    <div class="cg-tagline">Turn dense PDFs, web articles, and YouTube talks into a prerequisite study path</div>'
+        f'  </div>'
+        f'</div>',
+        unsafe_allow_html=True,
     )
 
+with top_right:
+    with st.popover("Load PDF, Link, or Video", use_container_width=True):
+        st.markdown("**Choose what to map**")
+        if hasattr(st, "segmented_control"):
+            input_mode = st.segmented_control(
+                "Input source",
+                ["PDF", "Link / Video", "Text"],
+                default="PDF",
+                label_visibility="collapsed",
+            ) or "PDF"
+        else:
+            input_mode = st.radio(
+                "Input source",
+                ["PDF", "Link / Video", "Text"],
+                index=0,
+                horizontal=True,
+                label_visibility="collapsed",
+            )
+
+        if input_mode == "PDF":
+            uploaded = st.file_uploader("Upload a PDF (up to 400 pages / 50 MB)", type=["pdf"])
+            if st.button("Build My Map", type="primary", use_container_width=True, key="btn_pdf"):
+                if not api_key:
+                    st.error("Server API key is not configured yet in Secrets (`GEMINI_API_KEY`).")
+                elif not uploaded:
+                    st.error("Upload a PDF file first.")
+                else:
+                    with st.spinner("Reading PDF and mapping key ideas (~6-15s)..."):
+                        try:
+                            doc = ingest_pdf_bytes(uploaded.read(), uploaded.name)
+                            new_ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
+                            _reset_map(new_ext, doc.full_text, cycles, source_type="pdf")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(_friendly_error(exc))
+
+        elif input_mode == "Link / Video":
+            url = st.text_input(
+                "Web article or YouTube link",
+                placeholder="https://www.youtube.com/watch?v=... or article URL",
+            )
+            st.caption("Works with public web pages and public YouTube videos.")
+            if st.button("Build My Map", type="primary", use_container_width=True, key="btn_url"):
+                if not api_key:
+                    st.error("Server API key is not configured yet in Secrets (`GEMINI_API_KEY`).")
+                elif not url.strip():
+                    st.error("Paste an article or YouTube link first.")
+                else:
+                    yt_url = canonical_youtube_url(url)
+                    if yt_url:
+                        with st.spinner("Watching YouTube video and mapping key ideas (~12-20s)..."):
+                            try:
+                                new_ext, cycles = extract_concept_graph_from_youtube(yt_url, api_key, model_name)
+                                _reset_map(new_ext, "", cycles, source_type="youtube", source_url=yt_url)
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(_friendly_error(exc, is_youtube=True))
+                    else:
+                        with st.spinner("Reading web page and mapping key ideas (~6-10s)..."):
+                            try:
+                                doc = ingest_url(url)
+                                new_ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
+                                _reset_map(new_ext, doc.full_text, cycles, source_type="url", source_url=url.strip())
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(_friendly_error(exc))
+
+        else:
+            pasted_title = st.text_input("Title (optional)", value="My Reading")
+            pasted = st.text_area("Paste text or transcript", height=130)
+            if st.button("Build My Map", type="primary", use_container_width=True, key="btn_text"):
+                if not api_key:
+                    st.error("Server API key is not configured yet in Secrets (`GEMINI_API_KEY`).")
+                else:
+                    yt_inline = canonical_youtube_url(pasted) if len(pasted.split()) == 1 else None
+                    if yt_inline:
+                        with st.spinner("Watching YouTube video and mapping key ideas (~12-20s)..."):
+                            try:
+                                new_ext, cycles = extract_concept_graph_from_youtube(yt_inline, api_key, model_name)
+                                _reset_map(new_ext, "", cycles, source_type="youtube", source_url=yt_inline)
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(_friendly_error(exc, is_youtube=True))
+                    else:
+                        with st.spinner("Mapping key ideas (~6s)..."):
+                            try:
+                                doc = ingest_pasted_text(pasted, pasted_title)
+                                new_ext, cycles = extract_concept_graph(doc.full_text, api_key, model_name)
+                                _reset_map(new_ext, doc.full_text, cycles, source_type="text")
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(_friendly_error(exc))
+
+        if st.session_state.source_type != "demo":
+            if st.button("Load Sample Reading", use_container_width=True):
+                demo_ext, demo_text = load_demo_graph()
+                _reset_map(demo_ext, demo_text, cycles_broken=0, source_type="demo")
+                st.rerun()
+        st.caption("Privacy: Uploaded files and links stay in memory for your session only.")
+
+# ---------------------------------------------------------------------------
+# Inline Goal & Time Controls (Positioned Right Where the User Looks)
+# ---------------------------------------------------------------------------
+total_doc_minutes = max(10, sum(n.read_minutes for n in ext.nodes))
+slider_max = max(60, total_doc_minutes + 5)
+calibrated = any(v != "Shaky" for v in st.session_state.self_ratings.values()) or bool(st.session_state.quiz_answers)
+
+with st.container(border=True):
+    goal_options = ["Get the big picture fast", "Learn it thoroughly", "Focus on one specific idea"]
     focus_node_id = None
     focus_chain_min = 0
     focus_chain_ids: list[str] = []
+
+    preview_goal = st.session_state.get("goal_mode_select", "Get the big picture fast")
+    if preview_goal == "Focus on one specific idea":
+        c_goal, c_focus, c_time, c_lock = st.columns([1.4, 1.4, 1.5, 0.9], vertical_alignment="bottom")
+    else:
+        c_goal, c_time, c_lock = st.columns([1.6, 2.0, 1.0], vertical_alignment="bottom")
+        c_focus = None
+
+    with c_goal:
+        goal_mode = st.selectbox(
+            "Your learning goal",
+            goal_options,
+            key="goal_mode_select",
+        )
+
     if goal_mode == "Focus on one specific idea":
         ordered_titles = [node_by_id[nid].title for nid in topo_order if nid in node_by_id]
         id_by_title = {node_by_id[nid].title: nid for nid in topo_order if nid in node_by_id}
@@ -648,51 +749,48 @@ with st.sidebar:
         focus_key = f"focus_target_{st.session_state.doc_seq}"
         if focus_key not in st.session_state and default_focus_id in node_by_id:
             st.session_state[focus_key] = node_by_id[default_focus_id].title
-        chosen_title = st.selectbox(
-            "Which idea do you want to understand?",
-            ordered_titles,
-            key=focus_key,
-        )
+
+        if c_focus is not None:
+            with c_focus:
+                chosen_title = st.selectbox("Target idea", ordered_titles, key=focus_key)
+        else:
+            chosen_title = st.session_state.get(focus_key, ordered_titles[0])
         focus_node_id = id_by_title[chosen_title]
         focus_chain_min, focus_chain_ids = _focus_chain_minutes(ext, marginals_pre, focus_node_id)
 
-    total_doc_minutes = max(10, sum(n.read_minutes for n in ext.nodes))
-    slider_max = max(60, total_doc_minutes + 5)
-
-    # Whenever the user switches Goal (or switches Target idea, or loads a new document),
-    # adapt the time slider automatically so the Concept Map visibly reflects that goal.
+    rec_budget = _recommended_budget_for_goal(ext, marginals_pre, goal_mode, focus_node_id)
     goal_sig = (st.session_state.doc_seq, goal_mode, focus_node_id)
     if st.session_state.last_goal_signature != goal_sig:
-        rec_budget = _recommended_budget_for_goal(ext, marginals_pre, goal_mode, focus_node_id)
-        st.session_state.budget_minutes = max(4, min(slider_max, rec_budget))
+        if not st.session_state.lock_time:
+            st.session_state.budget_minutes = max(4, min(slider_max, rec_budget))
         st.session_state.last_goal_signature = goal_sig
 
-    st.session_state.budget_minutes = max(4, min(slider_max, int(st.session_state.budget_minutes)))
-    budget_minutes = st.slider(
-        "Time you have (minutes)",
-        min_value=4,
-        max_value=slider_max,
-        step=1,
-        key="budget_minutes",
-    )
+    with c_lock:
+        st.checkbox("Keep my time", key="lock_time", help="Keep your time slider fixed when switching goals")
 
-    if goal_mode == "Get the big picture fast":
-        st.caption("Highlights high-impact thesis ideas cleanly within a quick session.")
-    elif goal_mode == "Learn it thoroughly":
-        st.caption("Expands your map to cover every concept cleanly from foundations up.")
-    elif focus_node_id:
-        focus_title = node_by_id[focus_node_id].title
-        st.caption(
-            f"Isolates only the {len(focus_chain_ids)} step(s) (~{focus_chain_min} min) needed to grasp {focus_title}."
+    with c_time:
+        st.session_state.budget_minutes = max(4, min(slider_max, int(st.session_state.budget_minutes)))
+        budget_minutes = st.slider(
+            "Time available (minutes)",
+            min_value=4,
+            max_value=slider_max,
+            step=1,
+            key="budget_minutes",
         )
 
-    st.divider()
-    st.caption(
-        "Privacy: Uploaded files and links stay in memory for your session only and are never saved."
-    )
+    if st.session_state.lock_time and abs(budget_minutes - rec_budget) >= 2:
+        hint_c, apply_c = st.columns([3.8, 1.1], vertical_alignment="center")
+        with hint_c:
+            st.caption(
+                f"Time kept fixed at {budget_minutes} min. Suggested time for this goal: {rec_budget} min."
+            )
+        with apply_c:
+            if st.button(f"Use {rec_budget} min", use_container_width=True):
+                st.session_state.budget_minutes = max(4, min(slider_max, rec_budget))
+                st.rerun()
 
 # ---------------------------------------------------------------------------
-# Compute Personalized Plan & Hero Header
+# Compute Plan & Executive Hero + Visual Time-Comparison Strip
 # ---------------------------------------------------------------------------
 weights = goal_weights(ext, goal_mode=goal_mode, focus_node_id=focus_node_id)
 marginals = marginals_pre
@@ -714,6 +812,12 @@ elif goal_mode == "Learn it thoroughly":
 else:
     goal_chip = "Goal: Big picture fast"
 
+cal_chip = (
+    '<span class="cg-meta-pill cg-status-cal">Personalized to you</span>'
+    if calibrated
+    else '<span class="cg-meta-pill">Not yet personalized</span>'
+)
+
 source_link_html = ""
 if st.session_state.source_url:
     lbl = "Open video ↗" if st.session_state.source_type == "youtube" else "Open source ↗"
@@ -723,46 +827,68 @@ if st.session_state.source_url:
     )
 
 verified_count = sum(1 for n in ext.nodes if n.quote_verified)
-cov_delta = plan.coverage_pct - plan.linear_coverage_pct
-grounding_note = "timestamps verified" if st.session_state.source_type == "youtube" else "quotes verified"
+known_count = sum(1 for p in marginals.values() if p >= MASTERY_THRESHOLD)
+saved_minutes = max(0, total_doc_minutes - plan.total_minutes)
+gps_bar_pct = min(100, max(12, int(round(100.0 * plan.total_minutes / max(total_doc_minutes, 1)))))
 
-if cov_delta > 0:
-    cov_sub = f'<span class="cg-delta-pos">+{cov_delta}% vs reading linearly</span>'
-elif plan.coverage_pct == 100:
-    cov_sub = '<span class="cg-delta-pos">Full goal covered</span>'
+if saved_minutes > 0:
+    save_pill_html = f'<span class="cg-save-pill">Saves {saved_minutes} min &bull; 0 skipped basics</span>'
 else:
-    cov_sub = "Zero skipped basics"
+    save_pill_html = '<span class="cg-save-pill">Full guided path &bull; 0 skipped basics</span>'
+
+if calibrated:
+    readiness_val = f"{known_count} of {len(ext.nodes)}"
+    readiness_sub = f"{len(st.session_state.quiz_answers)} check-in answered" if st.session_state.quiz_answers else "updated from your ratings"
+else:
+    readiness_val = "Untested"
+    readiness_sub = "Take check below to skip basics"
 
 hero_html = (
     f'<div class="cg-hero">'
     f'  <div class="cg-eyebrow-row">'
-    f'    <span class="cg-brand-pill">🧭 ConceptGPS</span>'
     f'    <span class="cg-meta-pill">{html.escape(src_label)}</span>'
     f'    <span class="cg-goal-pill">{html.escape(goal_chip)}</span>'
+    f'    {cal_chip}'
     f'    {source_link_html}'
     f'  </div>'
     f'  <div class="cg-doc-title">{html.escape(ext.doc_title)}</div>'
     f'  <div class="cg-doc-thesis">{html.escape(ext.doc_thesis)}</div>'
+    f'  <div class="cg-compare-strip">'
+    f'    <div class="cg-compare-head">'
+    f'      <span>Time &amp; prerequisite comparison</span>'
+    f'      {save_pill_html}'
+    f'    </div>'
+    f'    <div class="cg-bar-row">'
+    f'      <span>Straight read</span>'
+    f'      <div class="cg-track"><div class="cg-fill-lin" style="width:100%;"></div></div>'
+    f'      <span><b>{total_doc_minutes} min</b> ({len(ext.nodes)} ideas)</span>'
+    f'    </div>'
+    f'    <div class="cg-bar-row">'
+    f'      <span><b>Your ConceptGPS path</b></span>'
+    f'      <div class="cg-track"><div class="cg-fill-gps" style="width:{gps_bar_pct}%;"></div></div>'
+    f'      <span><b>{plan.total_minutes} min</b> ({len(plan.ordered_ids)} steps)</span>'
+    f'    </div>'
+    f'  </div>'
     f'  <div class="cg-kpi-grid">'
-    f'    <div class="cg-kpi-item" title="Main ideas mapped from basics on the left to takeaways on the right">'
+    f'    <div class="cg-kpi-item">'
     f'      <div class="cg-kpi-label">Key Ideas</div>'
     f'      <div class="cg-kpi-val">{len(ext.nodes)} ideas</div>'
-    f'      <div class="cg-kpi-sub">{len(ext.edges)} connections</div>'
+    f'      <div class="cg-kpi-sub">{len(ext.edges)} prerequisite links</div>'
     f'    </div>'
-    f'    <div class="cg-kpi-item" title="Every concept is checked against an exact quote or video timestamp">'
+    f'    <div class="cg-kpi-item">'
     f'      <div class="cg-kpi-label">Source Check</div>'
     f'      <div class="cg-kpi-val">{verified_count} of {len(ext.nodes)}</div>'
-    f'      <div class="cg-kpi-sub">{html.escape(grounding_note)}</div>'
+    f'      <div class="cg-kpi-sub">{"video timestamps" if st.session_state.source_type == "youtube" else "exact quotes verified"}</div>'
     f'    </div>'
-    f'    <div class="cg-kpi-item" title="Recommended steps fitting cleanly inside your time budget">'
-    f'      <div class="cg-kpi-label">Your Study Plan</div>'
+    f'    <div class="cg-kpi-item">'
+    f'      <div class="cg-kpi-label">Planned Steps</div>'
     f'      <div class="cg-kpi-val">{len(plan.ordered_ids)} steps</div>'
-    f'      <div class="cg-kpi-sub">{plan.total_minutes} of {budget_minutes} min budget</div>'
+    f'      <div class="cg-kpi-sub">{plan.total_minutes} of {budget_minutes} min limit</div>'
     f'    </div>'
-    f'    <div class="cg-kpi-item" title="Share of your unread goal ideas covered without skipping prerequisites">'
-    f'      <div class="cg-kpi-label">Goal Coverage</div>'
-    f'      <div class="cg-kpi-val">{plan.coverage_pct}%</div>'
-    f'      <div class="cg-kpi-sub">{cov_sub}</div>'
+    f'    <div class="cg-kpi-item">'
+    f'      <div class="cg-kpi-label">Your Familiarity</div>'
+    f'      <div class="cg-kpi-val">{readiness_val}</div>'
+    f'      <div class="cg-kpi-sub">{readiness_sub}</div>'
     f'    </div>'
     f'  </div>'
     f'</div>'
@@ -776,7 +902,7 @@ if (
     and marginals.get(focus_node_id, 0.5) < MASTERY_THRESHOLD
 ):
     focus_title = node_by_id[focus_node_id].title
-    warn_col, btn_col = st.columns([3.5, 1.2])
+    warn_col, btn_col = st.columns([3.6, 1.2], vertical_alignment="center")
     with warn_col:
         st.warning(
             f"Reaching **{focus_title}** takes **{focus_chain_min} min** across its prerequisites, "
@@ -797,36 +923,74 @@ dag_html = render_concept_dag_html(
     source_type=st.session_state.source_type,
     focus_node_id=focus_node_id,
     source_url=st.session_state.source_url,
+    calibrated=calibrated,
 )
 components.html(dag_html, height=map_height + 14, scrolling=True)
 
 # ---------------------------------------------------------------------------
-# Actionable Workspace Tabs Below the Map
+# Pure Two-Tab Learning Workspace Below the Map
 # ---------------------------------------------------------------------------
-tab_path, tab_calibrate, tab_study = st.tabs(
-    ["Study Plan", "Personalize Map", "Share Feedback"]
-)
+tab_path, tab_calibrate = st.tabs(["Study Plan", "Personalize Map (Skip Basics)"])
 
 with tab_path:
+    completed_list = [nid for nid in st.session_state.session_completed if nid in node_by_id]
+    total_session_items = len(plan.ordered_ids) + len(completed_list)
+
+    top_plan_l, top_plan_r = st.columns([3.4, 1.2], vertical_alignment="center")
+    with top_plan_l:
+        if total_session_items > 0:
+            st.progress(len(completed_list) / total_session_items)
+            jump_note = (
+                f" · Avoids **{plan.greedy_no_prereq_violations}** confusing jumps ahead of basics."
+                if plan.greedy_no_prereq_violations > 0
+                else ""
+            )
+            st.caption(
+                f"Session progress: **{len(completed_list)} of {total_session_items}** concepts completed · "
+                f"**{plan.total_minutes} min** left in your plan{jump_note}"
+            )
+    with top_plan_r:
+        notes_md = build_study_notes_markdown(ext, plan.ordered_ids, goal_mode, plan.total_minutes)
+        st.download_button(
+            "Download Notes (.md)",
+            data=notes_md,
+            file_name="conceptgps_study_notes.md",
+            mime="text/markdown",
+            use_container_width=True,
+        )
+
+    if completed_list:
+        with st.container(border=True):
+            st.markdown("**Completed in this session**")
+            for cid in completed_list:
+                c_node = node_by_id[cid]
+                cc1, cc2 = st.columns([4.0, 1.0], vertical_alignment="center")
+                with cc1:
+                    st.markdown(f"✓ **{c_node.title}** ({c_node.read_minutes} min)")
+                with cc2:
+                    if st.button("Undo", key=f"undo_{cid}", use_container_width=True):
+                        prev = st.session_state.rating_backup.get(cid, "Shaky")
+                        st.session_state.self_ratings[cid] = prev
+                        st.session_state.session_completed = [x for x in st.session_state.session_completed if x != cid]
+                        _sync_pill_widgets(ext)
+                        st.rerun()
+
     if not plan.ordered_ids:
         st.success(
-            "You already know every idea needed for this goal, or your time slider is shorter than the quickest step."
+            "You already know every idea needed for this goal, or your time limit is shorter than the quickest step."
         )
     else:
-        jump_note = ""
-        if plan.greedy_no_prereq_violations > 0:
-            jump_note = (
-                f" Following this order avoids **{plan.greedy_no_prereq_violations}** confusing jumps ahead of basics."
-            )
-        st.markdown(
-            f"**{len(plan.ordered_ids)}-step plan · {plan.total_minutes} of {budget_minutes} min** — "
-            f"Ordered from foundations to takeaways.{jump_note}"
+        trail_chips = " &rarr; ".join(
+            f'<span class="cg-trail-chip">{i}. {html.escape(node_by_id[nid].title)} ({node_by_id[nid].read_minutes}m)</span>'
+            for i, nid in enumerate(plan.ordered_ids, start=1)
         )
+        st.markdown(f'<div class="cg-trail-strip"><b>Path order:</b> {trail_chips}</div>', unsafe_allow_html=True)
 
         for step_num, nid in enumerate(plan.ordered_ids, start=1):
             node = node_by_id[nid]
             p = marginals[nid]
             pct = int(round(p * 100))
+            status_txt = f"{node.read_minutes} min · {pct}% known" if calibrated else f"{node.read_minutes} min"
             goal_tag = (
                 '<span class="cg-meta-pill" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;">Target Goal</span>'
                 if focus_node_id == nid
@@ -838,7 +1002,7 @@ with tab_path:
                     f'  <span class="cg-step-badge">Step {step_num}</span>'
                     f'  <span class="cg-step-title">{html.escape(node.title)}</span>'
                     f'  {goal_tag}'
-                    f'  <span class="cg-step-meta">{node.read_minutes} min &bull; {pct}% familiar</span>'
+                    f'  <span class="cg-step-meta">{html.escape(status_txt)}</span>'
                     f'</div>',
                     unsafe_allow_html=True,
                 )
@@ -848,7 +1012,7 @@ with tab_path:
                     unsafe_allow_html=True,
                 )
 
-                q_col, act_col = st.columns([3.6, 1.2])
+                q_col, act_col = st.columns([3.6, 1.3], vertical_alignment="center")
                 with q_col:
                     if st.session_state.source_type == "youtube":
                         secs = timestamp_to_seconds(node.source_location)
@@ -873,17 +1037,28 @@ with tab_path:
                         unsafe_allow_html=True,
                     )
                 with act_col:
-                    if st.button("✓ Mark as known", key=f"done_{nid}", use_container_width=True):
-                        _set_self_rating(nid, "Know it")
+                    if st.button("✓ Got it — mark known", key=f"done_{nid}", use_container_width=True):
+                        st.session_state.rating_backup[nid] = st.session_state.self_ratings.get(nid, "Shaky")
+                        st.session_state.self_ratings[nid] = "Know it"
+                        if nid not in st.session_state.session_completed:
+                            st.session_state.session_completed.append(nid)
+                        _sync_pill_widgets(ext)
                         st.rerun()
 
-    # Show calm overview of anything skipped or saved for later so nothing feels hidden
     path_set = set(plan.ordered_ids)
-    already_known = [node_by_id[nid] for nid in topo_order if nid not in path_set and marginals.get(nid, 0.5) >= MASTERY_THRESHOLD]
-    saved_later = [node_by_id[nid] for nid in topo_order if nid not in path_set and marginals.get(nid, 0.5) < MASTERY_THRESHOLD]
+    already_known = [
+        node_by_id[nid]
+        for nid in topo_order
+        if nid not in path_set and marginals.get(nid, 0.5) >= MASTERY_THRESHOLD
+    ]
+    saved_later = [
+        node_by_id[nid]
+        for nid in topo_order
+        if nid not in path_set and marginals.get(nid, 0.5) < MASTERY_THRESHOLD
+    ]
     if already_known or saved_later:
         with st.expander(
-            f"Other topics on this map ({len(already_known)} known, {len(saved_later)} saved for later)",
+            f"Also on this map ({len(already_known)} known, {len(saved_later)} saved for later)",
             expanded=False,
         ):
             c_left, c_right = st.columns(2)
@@ -892,7 +1067,7 @@ with tab_path:
                 if not already_known:
                     st.caption("None marked known yet.")
                 for kn in already_known:
-                    st.markdown(f"- **{kn.title}** ({int(round(marginals[kn.id] * 100))}% familiar)")
+                    st.markdown(f"- **{kn.title}**")
             with c_right:
                 st.markdown("**Saved for later**")
                 if not saved_later:
@@ -901,31 +1076,48 @@ with tab_path:
                     st.markdown(f"- **{ln.title}** ({ln.read_minutes} min)")
 
 with tab_calibrate:
-    col_quiz, col_rate = st.columns([1.2, 1.0])
+    intro_l, intro_r = st.columns([3.4, 1.3], vertical_alignment="center")
+    with intro_l:
+        st.caption(
+            "Already familiar with parts of this material? Pass a quick skip-ahead question or tap known topics "
+            "below to trim your path—or start fresh and follow the plan from Step 1."
+        )
+    with intro_r:
+        if st.button("Start from scratch", use_container_width=True):
+            st.session_state.self_ratings = {n.id: "Shaky" for n in ext.nodes}
+            st.session_state.quiz_answers = {}
+            st.session_state.last_feedback = None
+            st.session_state.gaps_caught = 0
+            st.session_state.session_completed = []
+            st.session_state.rating_backup = {}
+            _sync_pill_widgets(ext)
+            st.rerun()
+
+    col_quiz, col_rate = st.columns([1.15, 1.0])
 
     with col_quiz:
         with st.container(border=True):
-            st.markdown("#### Quick Knowledge Check")
+            st.markdown("#### Optional Skip-Ahead Check")
             if st.session_state.last_feedback:
                 was_right, prev_expl = st.session_state.last_feedback
                 if was_right:
                     st.success(f"Correct! {prev_expl}")
                 else:
-                    st.error(f"Good catch — worth reviewing. {prev_expl}")
+                    st.info(f"Good catch to review — {prev_expl}")
 
             recs = rank_diagnostic_questions(ext, st.session_state.self_ratings, st.session_state.quiz_answers, weights)
             if not recs:
-                st.success("All check-in questions answered! Check your updated map and plan.")
+                st.success("All skip-ahead checks completed! Look at your updated map above.")
             else:
                 top = recs[0]
                 q = top.question
                 if top.downstream_reach > 0:
                     noun = "concept" if top.downstream_reach == 1 else "concepts"
                     why_msg = (
-                        f"Checking this idea also helps calibrate **{top.downstream_reach}** connected {noun} on your map."
+                        f"Skip-ahead benefit: Knowing this clarifies **{top.downstream_reach}** connected {noun} on your map."
                     )
                 else:
-                    why_msg = "Answering this sharpens the remaining confidence bars on your map."
+                    why_msg = "Answering this updates readiness across connected topics on your map."
                 st.info(why_msg)
                 st.markdown(f"**{q.question}**")
                 choice = st.radio("Choose one answer:", q.options, index=None, key=f"choice_{q.id}")
@@ -940,10 +1132,7 @@ with tab_calibrate:
             if st.session_state.quiz_answers:
                 answered_n = len(st.session_state.quiz_answers)
                 correct_n = sum(1 for v in st.session_state.quiz_answers.values() if v)
-                st.caption(
-                    f"Answered: {answered_n} · Correct: {correct_n}/{answered_n} · "
-                    f"Hidden gaps spotted: {st.session_state.gaps_caught}"
-                )
+                st.caption(f"Answered: {answered_n} · Correct: {correct_n}/{answered_n}")
                 if st.button("Reset Quiz Answers"):
                     st.session_state.quiz_answers = {}
                     st.session_state.last_feedback = None
@@ -952,54 +1141,72 @@ with tab_calibrate:
 
     with col_rate:
         with st.container(border=True):
-            hdr_c, rst_c = st.columns([2.4, 1.0])
-            with hdr_c:
-                st.markdown("#### Tap What You Know")
-            with rst_c:
-                if st.button("Reset", use_container_width=True):
-                    for n in ext.nodes:
-                        _set_self_rating(n.id, "Shaky")
-                    st.rerun()
-            st.caption("Connected topics on your map update automatically.")
-            rating_options = list(RATING_LIKELIHOOD.keys())
-            changed = False
-            for nid in topo_order:
-                if nid not in node_by_id:
-                    continue
-                node = node_by_id[nid]
-                cur = st.session_state.self_ratings.get(node.id, "Shaky")
-                w_key = f"rate_{node.id}"
-                if hasattr(st, "segmented_control"):
-                    if st.session_state.get(w_key) not in rating_options:
-                        st.session_state[w_key] = cur
-                    new_val = st.segmented_control(
-                        f"{node.title} ({node.read_minutes} min)",
-                        rating_options,
-                        key=w_key,
+            st.markdown("#### Tap Ideas You Already Know")
+            st.caption("Tap any topic you already understand cleanly to skip it and unlock advanced ideas faster.")
+            doc_seq = int(st.session_state.get("doc_seq", 0))
+            ordered_titles = [node_by_id[nid].title for nid in topo_order if nid in node_by_id]
+            id_by_title = {node_by_id[nid].title: nid for nid in topo_order if nid in node_by_id}
+
+            k_key = f"known_pills_{doc_seq}"
+            n_key = f"new_pills_{doc_seq}"
+            if k_key not in st.session_state:
+                st.session_state[k_key] = [
+                    node_by_id[nid].title for nid in topo_order if st.session_state.self_ratings.get(nid) == "Know it"
+                ]
+            if n_key not in st.session_state:
+                st.session_state[n_key] = [
+                    node_by_id[nid].title for nid in topo_order if st.session_state.self_ratings.get(nid) == "New to me"
+                ]
+
+            if hasattr(st, "pills"):
+                selected_known = st.pills(
+                    "Already know (click to toggle)",
+                    ordered_titles,
+                    selection_mode="multi",
+                    key=k_key,
+                )
+            else:
+                selected_known = st.multiselect(
+                    "Already know",
+                    ordered_titles,
+                    key=k_key,
+                )
+
+            with st.expander("Mark specific topics as brand new to you (optional)", expanded=False):
+                unfamiliar_choices = [t for t in ordered_titles if t not in set(selected_known or [])]
+                if hasattr(st, "pills"):
+                    selected_new = st.pills(
+                        "Completely new to me",
+                        unfamiliar_choices,
+                        selection_mode="multi",
+                        key=n_key,
                     )
-                    if not new_val:
-                        new_val = cur
-                        st.session_state[w_key] = cur
                 else:
-                    new_val = st.select_slider(
-                        f"{node.title} ({node.read_minutes} min)",
-                        options=rating_options,
-                        value=cur,
-                        key=w_key,
+                    selected_new = st.multiselect(
+                        "Completely new to me",
+                        unfamiliar_choices,
+                        key=n_key,
                     )
-                if new_val != cur:
-                    st.session_state.self_ratings[node.id] = new_val
-                    changed = True
-            if changed:
+
+            known_set = {id_by_title[t] for t in (selected_known or []) if t in id_by_title}
+            new_set = {id_by_title[t] for t in (selected_new or []) if t in id_by_title} - known_set
+            desired_ratings = {
+                n.id: ("Know it" if n.id in known_set else ("New to me" if n.id in new_set else "Shaky"))
+                for n in ext.nodes
+            }
+            if desired_ratings != st.session_state.self_ratings:
+                st.session_state.self_ratings = desired_ratings
                 st.rerun()
 
-with tab_study:
-    st.markdown("#### Quick Study Feedback (No Login Required)")
-    st.write(
-        "Thank you for trying ConceptGPS! Submitting below saves your anonymized session metrics "
-        "and feedback for a Stanford CS221 class study—no uploaded document text or personal details are saved."
+# ---------------------------------------------------------------------------
+# Quiet Footer Drawer for Study Feedback (Does Not Compete with Core Flow)
+# ---------------------------------------------------------------------------
+st.divider()
+with st.expander("Participating in our Stanford CS221 user study? Share 1-min feedback (no login needed)", expanded=False):
+    st.caption(
+        "Submitting below saves anonymized session metrics and comments directly to the researcher—"
+        "no uploaded document text or personal details are stored."
     )
-
     elapsed_sec = int(time.time() - (st.session_state.session_start or time.time()))
     mastered_count = sum(1 for p in marginals.values() if p >= MASTERY_THRESHOLD)
 
@@ -1025,9 +1232,7 @@ with tab_study:
                 )
             with t_col2:
                 baseline_unit = st.selectbox("Unit", ["Minutes", "Hours"], index=0)
-            baseline_usual_min = int(
-                round(baseline_usual_val * (60.0 if baseline_unit == "Hours" else 1.0))
-            )
+            baseline_usual_min = int(round(baseline_usual_val * (60.0 if baseline_unit == "Hours" else 1.0)))
             found_prereq_gap = st.radio(
                 "Did the map or check highlight a foundational idea you might have skipped?",
                 ["Yes", "No", "Not sure"],
@@ -1044,13 +1249,13 @@ with tab_study:
 
         what_worked = st.text_area(
             "What worked best or felt genuinely helpful?",
-            placeholder="e.g., Clicking boxes to see exact quotes, or knowing which video timestamp to jump to...",
-            height=80,
+            placeholder="e.g., Clicking boxes or arrows to see exact quotes and why concepts connect...",
+            height=75,
         )
         what_improve = st.text_area(
             "What felt confusing, slow, or worth improving?",
-            placeholder="e.g., Too many sliders, or wanted a shorter plan...",
-            height=80,
+            placeholder="e.g., Anything unclear in the map or study plan...",
+            height=75,
         )
         submitted = st.form_submit_button("Submit Feedback", type="primary", use_container_width=True)
 

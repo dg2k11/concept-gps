@@ -26,7 +26,7 @@ from graph_builder import (
 )
 from ingest import canonical_youtube_url, extract_youtube_video_id, timestamp_to_seconds
 from models import ConceptGraphExtraction, ConceptNode, DiagnosticQuestion, PrereqEdge
-from viz import recommended_iframe_height, render_concept_dag_html
+from viz import build_study_notes_markdown, recommended_iframe_height, render_concept_dag_html
 
 
 def brute_force_oracle(extraction, marginals, weights, budget):
@@ -178,16 +178,26 @@ def main() -> None:
     assert plan_demo.ordered_ids != plan_thorough.ordered_ids
     assert 0 <= plan_demo.coverage_pct <= 100
     assert 0 <= plan_demo.linear_coverage_pct <= 100
-    html_out = render_concept_dag_html(ext, m_base, plan_focus_premortem.ordered_ids, focus_node_id="pre_mortem")
-    assert "<svg " in html_out and "#1</text>" in html_out and "Quoted from" in html_out
-    assert "Saved for later" in html_out and "In your plan" in html_out and "GOAL</text>" in html_out
-    assert "Top-to-Bottom View" in html_out and recommended_iframe_height(ext) >= 580
+    html_uncal = render_concept_dag_html(
+        ext, m_base, plan_focus_premortem.ordered_ids, focus_node_id="pre_mortem", calibrated=False
+    )
+    assert "<svg " in html_uncal and "#1</text>" in html_uncal and "Quoted from" in html_uncal
+    assert "Not checked yet" in html_uncal and "showEdge(" in html_uncal
+    assert "Saved for later" in html_uncal and "In your plan" in html_uncal and "GOAL</text>" in html_uncal
+    assert "Top-to-Bottom View" in html_uncal and recommended_iframe_height(ext) >= 520
+    m_known_mix = compute_exact_marginals(ext, {**{n.id: "Shaky" for n in ext.nodes}, "reference_class_forecasting": "Know it"}, {})
+    html_out = render_concept_dag_html(
+        ext, m_known_mix, plan_focus_premortem.ordered_ids, focus_node_id="pre_mortem", calibrated=True
+    )
+    assert "% known" in html_out and "KNOWN" in html_out
+    notes_md = build_study_notes_markdown(ext, plan_demo.ordered_ids, "Get the big picture fast", plan_demo.total_minutes)
+    assert "## Personalized Study Plan" in notes_md and "In practice:" in notes_md
     html_yt = render_concept_dag_html(ext, m_base, plan_demo.ordered_ids, source_type="youtube")
     assert "Video at" in html_yt and "const IS_VIDEO = true;" in html_yt
     app_src = (root / "app.py").read_text(encoding="utf-8")
     assert "Under the hood: CS221" not in app_src and "Expected Information Gain" not in app_src
     print(
-        f"[PASS] Self-contained SVG DAG rendered ({len(html_out)} chars), "
+        f"[PASS] Self-contained SVG DAG rendered ({len(html_uncal)} chars), "
         f"demo path={plan_demo.ordered_ids}, thorough={len(plan_thorough.ordered_ids)} steps, "
         f"focus(pre_mortem)={plan_focus_premortem.ordered_ids}, coverage={plan_demo.coverage_pct}%."
     )

@@ -14,13 +14,13 @@ from ingest import timestamp_to_seconds
 from models import ConceptGraphExtraction
 
 
-def _node_palette(prob: float, on_path: bool) -> tuple[str, str, str, str]:
-    """Returns (fill, border, text_color, status_label) aligned with user action."""
+def _node_palette(prob: float, on_path: bool) -> tuple[str, str, str, str, str]:
+    """Returns (fill, border, accent_bar, text_color, status_label) aligned with user action."""
     if on_path:
-        return "#eff6ff", "#1d4ed8", "#1e3a8a", "In your plan"
+        return "#eff6ff", "#1d4ed8", "#1d4ed8", "#1e3a8a", "In your plan"
     if prob >= MASTERY_THRESHOLD:
-        return "#dcfce7", "#15803d", "#14532d", "Already know"
-    return "#f8fafc", "#cbd5e1", "#334155", "Saved for later"
+        return "#f0fdf4", "#15803d", "#15803d", "#14532d", "Already know"
+    return "#f8fafc", "#cbd5e1", "#94a3b8", "#334155", "Saved for later"
 
 
 def _compute_layers(g: nx.DiGraph) -> dict[str, int]:
@@ -42,13 +42,13 @@ def _build_svg_markup(
     layers: dict[str, int],
     orient: str,
     focus_node_id: str | None = None,
-) -> tuple[str, int, int]:
-    """Builds the SVG string plus natural (width, height) for either 'LR' or 'TB' orientation."""
+    calibrated: bool = False,
+) -> tuple[str, int, int, list[dict]]:
+    """Builds the SVG string, natural (width, height), and clickable edge metadata."""
     buckets: dict[int, list[str]] = defaultdict(list)
     for nid, depth in layers.items():
         buckets[depth].append(nid)
 
-    # Barycenter ordering minimizes edge crossings across adjacent topological levels
     cross_rank: dict[str, float] = {}
     for depth in sorted(buckets.keys()):
         if depth == 0:
@@ -94,7 +94,8 @@ def _build_svg_markup(
 
     suffix = orient.lower()
     edge_svgs = []
-    for e in extraction.edges:
+    edge_meta: list[dict] = []
+    for e_idx, e in enumerate(extraction.edges):
         if e.source not in pos or e.target not in pos:
             continue
         x1, y1 = pos[e.source]
@@ -109,15 +110,32 @@ def _build_svg_markup(
             tx, ty = x2 + node_w / 2.0, y2 - 5
             cx1, cy1 = sx, sy + (ty - sy) * 0.45
             cx2, cy2 = tx, ty - (ty - sy) * 0.45
+
         on_path = e.source in path_set and e.target in path_set
         stroke = "#1d4ed8" if on_path else "#94a3b8"
         width = "3.0" if on_path else "1.8"
         marker = f"url(#arrow-path-{suffix})" if on_path else f"url(#arrow-muted-{suffix})"
-        reason_esc = html.escape(f"Why this comes first: {e.reason}")
+        d_path = f"M {sx:.1f} {sy:.1f} C {cx1:.1f} {cy1:.1f}, {cx2:.1f} {cy2:.1f}, {tx:.1f} {ty:.1f}"
+        reason_esc = html.escape(f"Click arrow: {e.reason}")
+        edge_id = f"e{e_idx}"
+        edge_meta.append(
+            {
+                "id": edge_id,
+                "source_id": e.source,
+                "target_id": e.target,
+                "source_title": node_title_by_id.get(e.source, e.source),
+                "target_title": node_title_by_id.get(e.target, e.target),
+                "reason": e.reason,
+                "on_path": on_path,
+            }
+        )
         edge_svgs.append(
-            f'<path d="M {sx:.1f} {sy:.1f} C {cx1:.1f} {cy1:.1f}, {cx2:.1f} {cy2:.1f}, {tx:.1f} {ty:.1f}" '
-            f'fill="none" stroke="{stroke}" stroke-width="{width}" marker-end="{marker}" '
-            f'opacity="{0.95 if on_path else 0.72}"><title>{reason_esc}</title></path>'
+            f'<g class="edge-group" data-edge="{edge_id}" style="cursor:pointer;">'
+            f'<path class="edge-vis" d="{d_path}" fill="none" stroke="{stroke}" stroke-width="{width}" '
+            f'marker-end="{marker}" opacity="{0.95 if on_path else 0.72}" />'
+            f'<path d="{d_path}" fill="none" stroke="transparent" stroke-width="14">'
+            f'<title>{reason_esc}</title></path>'
+            f'</g>'
         )
 
     node_svgs = []
@@ -129,20 +147,21 @@ def _build_svg_markup(
         pct = int(round(p * 100))
         on_path = n.id in path_set
         is_focus = bool(focus_node_id and n.id == focus_node_id)
-        fill, border, ink, _ = _node_palette(p, on_path)
-        stroke_w = "3.2" if on_path else "1.8"
+        is_known = calibrated and p >= MASTERY_THRESHOLD
+        fill, border, accent_bar, ink, _ = _node_palette(p, on_path)
+        stroke_w = "2.6" if on_path else "1.6"
 
-        lines = textwrap.wrap(n.title, width=19)[:2]
+        lines = textwrap.wrap(n.title, width=18)[:2]
         if len(lines) == 1:
             title_svg = (
-                f'<text x="{x + 14:.1f}" y="{y + 39:.1f}" font-size="16.5" font-weight="700" '
+                f'<text x="{x + 17:.1f}" y="{y + 39:.1f}" font-size="16" font-weight="700" '
                 f'fill="{ink}">{html.escape(lines[0])}</text>'
             )
         else:
             title_svg = (
-                f'<text x="{x + 14:.1f}" y="{y + 30:.1f}" font-size="16" font-weight="700" '
+                f'<text x="{x + 17:.1f}" y="{y + 30:.1f}" font-size="15.5" font-weight="700" '
                 f'fill="{ink}">{html.escape(lines[0])}</text>'
-                f'<text x="{x + 14:.1f}" y="{y + 50:.1f}" font-size="16" font-weight="700" '
+                f'<text x="{x + 17:.1f}" y="{y + 49:.1f}" font-size="15.5" font-weight="700" '
                 f'fill="{ink}">{html.escape(lines[1])}</text>'
             )
 
@@ -154,9 +173,9 @@ def _build_svg_markup(
                 f'rx="16" fill="none" stroke="#f59e0b" stroke-width="2.4" opacity="0.95" />'
             )
             focus_badge = (
-                f'<rect x="{x + 10:.1f}" y="{y - 11:.1f}" width="58" height="22" rx="11" '
+                f'<rect x="{x + 12:.1f}" y="{y - 11:.1f}" width="58" height="22" rx="11" '
                 f'fill="#fef3c7" stroke="#d97706" stroke-width="1.4" />'
-                f'<text x="{x + 39:.1f}" y="{y + 4:.1f}" text-anchor="middle" '
+                f'<text x="{x + 41:.1f}" y="{y + 4:.1f}" text-anchor="middle" '
                 f'font-size="11.5" font-weight="700" fill="#92400e">GOAL</text>'
             )
 
@@ -168,32 +187,47 @@ def _build_svg_markup(
                 f'<text x="{x + node_w - 21:.1f}" y="{y + 5:.1f}" text-anchor="middle" '
                 f'font-size="13" font-weight="700" fill="#ffffff">#{step_of[n.id]}</text>'
             )
+        elif is_known:
+            step_badge = (
+                f'<rect x="{x + node_w - 64:.1f}" y="{y - 11:.1f}" width="62" height="22" rx="11" '
+                f'fill="#15803d" />'
+                f'<text x="{x + node_w - 33:.1f}" y="{y + 4:.1f}" text-anchor="middle" '
+                f'font-size="11.5" font-weight="700" fill="#ffffff">KNOWN ✓</text>'
+            )
 
-        bar_w = node_w - 28
-        filled_w = max(5.0, bar_w * p)
-        if p >= MASTERY_THRESHOLD:
-            bar_color = "#15803d"
-        elif on_path:
-            bar_color = "#2563eb" if p >= 0.40 else "#d97706"
+        bar_w = node_w - 32
+        if calibrated:
+            meta_txt = f"{pct}% known • {n.read_minutes} min"
+            filled_w = max(5.0, bar_w * p)
+            if p >= MASTERY_THRESHOLD:
+                bar_color = "#15803d"
+            elif on_path:
+                bar_color = "#2563eb" if p >= 0.40 else "#d97706"
+            else:
+                bar_color = "#94a3b8"
+            bar_svg = (
+                f'<rect x="{x + 17:.1f}" y="{y + 81:.1f}" width="{bar_w}" height="6" rx="3" '
+                f'fill="#e2e8f0" opacity="0.8" />'
+                f'<rect x="{x + 17:.1f}" y="{y + 81:.1f}" width="{filled_w:.1f}" height="6" rx="3" '
+                f'fill="{bar_color}" />'
+            )
         else:
-            bar_color = "#94a3b8"
-        meta_txt = f"{pct}% familiar • {n.read_minutes} min"
-        check_mark = "✓" if n.quote_verified else "!"
+            meta_txt = f"Not checked yet • {n.read_minutes} min"
+            bar_svg = (
+                f'<rect x="{x + 17:.1f}" y="{y + 81:.1f}" width="{bar_w}" height="6" rx="3" '
+                f'fill="#ffffff" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 3" />'
+            )
 
         node_svgs.append(
             f'<g class="node-card" data-id="{html.escape(n.id)}" style="cursor:pointer;">'
             f'{focus_halo}'
-            f'<rect x="{x:.1f}" y="{y:.1f}" width="{node_w}" height="{node_h}" rx="12" '
+            f'<rect class="card-bg" x="{x:.1f}" y="{y:.1f}" width="{node_w}" height="{node_h}" rx="12" '
             f'fill="{fill}" stroke="{border}" stroke-width="{stroke_w}" filter="url(#shadow-{suffix})" />'
+            f'<rect x="{x + 1:.1f}" y="{y + 10:.1f}" width="4.5" height="{node_h - 20}" rx="2.2" fill="{accent_bar}" />'
             f'{title_svg}'
-            f'<text x="{x + 14:.1f}" y="{y + 72:.1f}" font-size="13" font-weight="500" fill="{ink}" opacity="0.9">'
+            f'<text x="{x + 17:.1f}" y="{y + 72:.1f}" font-size="12.5" font-weight="500" fill="{ink}" opacity="0.88">'
             f'{html.escape(meta_txt)}</text>'
-            f'<text x="{x + node_w - 14:.1f}" y="{y + 72:.1f}" text-anchor="end" font-size="13" '
-            f'font-weight="700" fill="{ink}" opacity="0.8">{check_mark}</text>'
-            f'<rect x="{x + 14:.1f}" y="{y + 81:.1f}" width="{bar_w}" height="7" rx="3.5" '
-            f'fill="#ffffff" opacity="0.85" />'
-            f'<rect x="{x + 14:.1f}" y="{y + 81:.1f}" width="{filled_w:.1f}" height="7" rx="3.5" '
-            f'fill="{bar_color}" />'
+            f'{bar_svg}'
             f'{focus_badge}'
             f'{step_badge}'
             f'</g>'
@@ -217,7 +251,7 @@ def _build_svg_markup(
         f'{"".join(edge_svgs)}{"".join(node_svgs)}'
         f'</svg>'
     )
-    return svg_markup, svg_w, svg_h
+    return svg_markup, svg_w, svg_h, edge_meta
 
 
 def recommended_iframe_height(extraction: ConceptGraphExtraction) -> int:
@@ -228,33 +262,67 @@ def recommended_iframe_height(extraction: ConceptGraphExtraction) -> int:
     for depth in layers.values():
         buckets[depth] += 1
     max_rows = max(buckets.values(), default=1)
-    est_svg_h = max(360, 48 + max_rows * 98 + max(max_rows - 1, 0) * 28)
-    return min(820, max(630, est_svg_h + 285))
+    est_svg_h = max(340, 48 + max_rows * 98 + max(max_rows - 1, 0) * 28)
+    return min(720, max(585, est_svg_h + 205))
+
+
+def build_study_notes_markdown(
+    extraction: ConceptGraphExtraction,
+    ordered_ids: list[str],
+    goal_mode: str,
+    total_minutes: int,
+) -> str:
+    """Formats the personalized ConceptGPS study path as clean downloadable Markdown notes."""
+    node_map = {n.id: n for n in extraction.nodes}
+    lines = [
+        f"# {extraction.doc_title}",
+        "",
+        f"**Goal:** {goal_mode} ({len(ordered_ids)} steps, {total_minutes} min)",
+        "",
+        f"> {extraction.doc_thesis}",
+        "",
+        "## Personalized Study Plan",
+        "",
+    ]
+    for idx, nid in enumerate(ordered_ids, start=1):
+        n = node_map[nid]
+        lines.extend(
+            [
+                f"### Step {idx}: {n.title} ({n.read_minutes} min)",
+                n.summary,
+                "",
+                f"- **In practice:** {n.example}",
+                f'- **Source ({n.source_location}):** "{n.source_quote}"',
+                "",
+            ]
+        )
+    return "\n".join(lines)
 
 
 def render_concept_dag_html(
     extraction: ConceptGraphExtraction,
     marginals: dict[str, float],
     path_ids: list[str],
-    height_px: int = 640,
+    height_px: int = 630,
     source_type: str = "text",
     focus_node_id: str | None = None,
     source_url: str = "",
+    calibrated: bool = False,
 ) -> str:
-    """Returns a self-contained HTML + SVG interactive DAG with zoom, layout toggle, and card inspector."""
+    """Returns a self-contained HTML + SVG interactive DAG with responsive zoom, clickable edges, and inspector."""
     g = build_nx_dag(extraction)
     step_of = {nid: idx + 1 for idx, nid in enumerate(path_ids)}
     path_set = set(path_ids)
     layers = _compute_layers(g)
     node_title_by_id = {n.id: n.title for n in extraction.nodes}
 
-    svg_lr, nat_w_lr, _ = _build_svg_markup(
-        g, extraction, marginals, path_set, step_of, node_title_by_id, layers, orient="LR",
-        focus_node_id=focus_node_id,
+    svg_lr, nat_w_lr, _, edge_meta = _build_svg_markup(
+        g, extraction, marginals, path_set, step_of, node_title_by_id, layers,
+        orient="LR", focus_node_id=focus_node_id, calibrated=calibrated,
     )
-    svg_tb, nat_w_tb, _ = _build_svg_markup(
-        g, extraction, marginals, path_set, step_of, node_title_by_id, layers, orient="TB",
-        focus_node_id=focus_node_id,
+    svg_tb, nat_w_tb, _, _ = _build_svg_markup(
+        g, extraction, marginals, path_set, step_of, node_title_by_id, layers,
+        orient="TB", focus_node_id=focus_node_id, calibrated=calibrated,
     )
 
     details_map: dict[str, dict] = {}
@@ -262,7 +330,7 @@ def render_concept_dag_html(
         p = marginals.get(n.id, 0.5)
         pct = int(round(p * 100))
         on_path = n.id in path_set
-        _, _, _, status = _node_palette(p, on_path)
+        _, _, _, _, status = _node_palette(p, on_path)
 
         preds = [node_title_by_id[p_id] for p_id in g.predecessors(n.id) if p_id in node_title_by_id]
         succs = [node_title_by_id[s_id] for s_id in g.successors(n.id) if s_id in node_title_by_id]
@@ -280,9 +348,9 @@ def render_concept_dag_html(
             if not later_note:
                 if unmastered_parents:
                     prereq_preview = ", ".join(unmastered_parents[:2])
-                    later_note = f"Builds on {prereq_preview}. Raise your time slider to unlock it."
+                    later_note = f"Builds on {prereq_preview}. Raise your time limit to unlock it."
                 else:
-                    later_note = "Outside your current time budget. Raise the time slider to include this step."
+                    later_note = "Outside your current time budget. Raise your time limit to include this step."
 
         yt_jump_url = ""
         if source_type == "youtube" and source_url:
@@ -291,10 +359,11 @@ def render_concept_dag_html(
                 sep = "&" if "?" in source_url else "?"
                 yt_jump_url = f"{source_url}{sep}t={secs}s"
 
+        readiness_label = f"{pct}% known • {status}" if calibrated else f"Not checked yet • {status}"
         details_map[n.id] = {
             "title": n.title,
             "location": n.source_location,
-            "mastery": f"{pct}% familiar ({status})",
+            "readiness": readiness_label,
             "read_minutes": n.read_minutes,
             "summary": n.summary,
             "example": n.example,
@@ -308,16 +377,19 @@ def render_concept_dag_html(
             "yt_url": yt_jump_url,
         }
 
+    edges_map = {em["id"]: em for em in edge_meta}
     details_json = json.dumps(details_map)
+    edges_json = json.dumps(edges_map)
+
     if focus_node_id and focus_node_id in details_map:
         default_id = focus_node_id
     else:
         default_id = path_ids[0] if path_ids else (extraction.nodes[0].id if extraction.nodes else "")
     is_video_js = "true" if source_type == "youtube" else "false"
-    min_readable_w = min(nat_w_lr, 860)
-    canvas_max_h = max(360, height_px - 220)
+    min_readable_w = min(nat_w_lr, 1020)
+    canvas_max_h = max(310, height_px - 225)
     focus_chip = (
-        '<span><span class="dot" style="background:#fef3c7;border:2px solid #d97706;"></span><b>GOAL</b> Focused target</span>'
+        '<span><span class="dot" style="background:#fef3c7;border:2px solid #d97706;"></span><b>GOAL</b> Target idea</span>'
         if focus_node_id
         else ""
     )
@@ -332,6 +404,7 @@ def render_concept_dag_html(
     .wrap {{ border: 1px solid #e2e8f0; border-radius: 16px; background: #ffffff; overflow: hidden; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); }}
     .legend {{ display: flex; flex-wrap: wrap; gap: 10px 16px; font-size: 13px; color: #334155; padding: 11px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; align-items: center; }}
     .dot {{ display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }}
+    .hint-chip {{ font-size: 12px; color: #64748b; margin-left: 4px; }}
     .controls {{ margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }}
     .ctrl-btn {{ border: 1px solid #cbd5e1; background: #ffffff; color: #1e293b; border-radius: 8px; padding: 4px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all 0.15s ease; }}
     .ctrl-btn:hover {{ background: #f1f5f9; border-color: #94a3b8; }}
@@ -340,9 +413,10 @@ def render_concept_dag_html(
     .dag-pane {{ display: none; }}
     .dag-pane.active {{ display: block; }}
     .dag-svg {{ height: auto; display: block; margin: 0 auto; }}
-    .node-card:hover rect:first-of-type {{ filter: brightness(0.97); }}
-    .node-card.active rect:first-of-type {{ filter: drop-shadow(0 0 8px rgba(29,78,216,0.28)); }}
-    .inspector {{ padding: 14px 18px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 14px; line-height: 1.5; }}
+    .node-card:hover .card-bg {{ filter: brightness(0.97); }}
+    .node-card.active .card-bg {{ filter: drop-shadow(0 0 8px rgba(29,78,216,0.28)); }}
+    .edge-group:hover .edge-vis {{ stroke: #1d4ed8; stroke-width: 3.2; opacity: 1; }}
+    .inspector {{ padding: 14px 18px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 14px; line-height: 1.5; min-height: 148px; }}
     .ins-head {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 7px; }}
     .ins-title {{ font-weight: 700; font-size: 16.5px; color: #0f172a; letter-spacing: -0.01em; }}
     .pill {{ font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #e2e8f0; color: #1e293b; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }}
@@ -354,20 +428,23 @@ def render_concept_dag_html(
     .ins-ex {{ background: #ffffff; border: 1px solid #e2e8f0; border-left: 3px solid #2563eb; border-radius: 0 8px 8px 0; padding: 6px 10px; margin-top: 6px; font-size: 13px; color: #334155; }}
     .ins-meta-row {{ display: flex; flex-wrap: wrap; gap: 14px; margin-top: 7px; font-size: 12.5px; color: #475569; }}
     .ins-quote {{ color: #475569; font-style: italic; margin-top: 8px; padding-left: 10px; border-left: 3px solid #cbd5e1; font-size: 13px; }}
+    .edge-btn {{ border: 1px solid #cbd5e1; background: #ffffff; color: #1d4ed8; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }}
+    .edge-btn:hover {{ background: #eff6ff; }}
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="legend">
       <span><span class="dot" style="background:#eff6ff;border:2.5px solid #1d4ed8;"></span><b>#1, #2...</b> In your plan</span>
-      <span><span class="dot" style="background:#dcfce7;border:2px solid #15803d;"></span>Already know (skipped)</span>
+      <span><span class="dot" style="background:#f0fdf4;border:2px solid #15803d;"></span>Already know</span>
       <span><span class="dot" style="background:#f8fafc;border:2px solid #94a3b8;"></span>Saved for later</span>
       {focus_chip}
+      <span class="hint-chip">&bull; Click any box or arrow to inspect</span>
       <div class="controls">
         <button id="btn-orient" class="ctrl-btn" title="Switch between left-to-right and top-to-bottom view">Top-to-Bottom View</button>
         <button id="btn-zoom-out" class="ctrl-btn" title="Zoom out">&minus;</button>
         <button id="btn-fit" class="ctrl-btn" title="Fit whole map on screen">Fit</button>
-        <button id="btn-readable" class="ctrl-btn active" title="Default large readable size">Large</button>
+        <button id="btn-readable" class="ctrl-btn" title="Large readable cards">Large</button>
         <button id="btn-zoom-in" class="ctrl-btn" title="Zoom in">+</button>
       </div>
     </div>
@@ -379,9 +456,10 @@ def render_concept_dag_html(
   </div>
   <script>
     const DETAILS = {details_json};
+    const EDGES = {edges_json};
     const IS_VIDEO = {is_video_js};
     let currentOrient = "lr";
-    let zoomMode = "large";  // "fit", "large", or "custom"
+    let zoomMode = "auto";  // "auto", "fit", "large", or "custom"
     let customWidth = {min_readable_w};
 
     function escHtml(s) {{
@@ -398,7 +476,7 @@ def render_concept_dag_html(
       const locLabel = IS_VIDEO ? `Video at ${{escHtml(d.location)}}` : `Quoted from ${{escHtml(d.location)}}`;
       const warnLabel = IS_VIDEO ? `Check video (${{escHtml(d.location)}})` : `Check source (${{escHtml(d.location)}})`;
       let qPill = d.verified
-        ? `<span class="pill pill-ok">${{locLabel}}</span>`
+        ? `<span class="pill pill-ok">${{locLabel}} &check;</span>`
         : `<span class="pill pill-warn">${{warnLabel}}</span>`;
       if (d.yt_url) {{
         qPill = `<a class="pill pill-ok" href="${{escHtml(d.yt_url)}}" target="_blank" rel="noopener">&#9654; ${{locLabel}}</a>`;
@@ -416,7 +494,7 @@ def render_concept_dag_html(
           `<span class="ins-title">${{escHtml(d.title)}}</span>` +
           goalPill +
           stepPill +
-          `<span class="pill">${{escHtml(d.mastery)}} &bull; ${{d.read_minutes}} min</span>` +
+          `<span class="pill">${{escHtml(d.readiness)}} &bull; ${{d.read_minutes}} min</span>` +
           qPill +
         `</div>` +
         `<div class="ins-summary">${{escHtml(d.summary)}}</div>` +
@@ -425,17 +503,43 @@ def render_concept_dag_html(
         `<div class="ins-quote">&ldquo;${{escHtml(d.quote)}}&rdquo;</div>`;
     }}
 
+    function showEdge(edgeId) {{
+      const ed = EDGES[edgeId];
+      if (!ed) return;
+      const badge = ed.on_path
+        ? `<span class="pill pill-path">In your study path</span>`
+        : `<span class="pill">Prerequisite link</span>`;
+      document.getElementById("inspector").innerHTML =
+        `<div class="ins-head">` +
+          `<span class="ins-title">${{escHtml(ed.source_title)}} &rarr; ${{escHtml(ed.target_title)}}</span>` +
+          badge +
+        `</div>` +
+        `<div class="ins-summary"><b>Why this comes first:</b> ${{escHtml(ed.reason)}}</div>` +
+        `<div class="ins-meta-row">` +
+          `<button class="edge-btn" onclick="showNode('${{escHtml(ed.source_id)}}')">Inspect ${{escHtml(ed.source_title)}}</button>` +
+          `<button class="edge-btn" onclick="showNode('${{escHtml(ed.target_id)}}')">Inspect ${{escHtml(ed.target_title)}}</button>` +
+        `</div>`;
+    }}
+
     function applySizing() {{
+      const canvas = document.getElementById("canvas");
       const pane = document.getElementById("pane-" + currentOrient);
       const svg = pane.querySelector("svg");
       const natW = parseFloat(svg.getAttribute("data-nat-w")) || 980;
-      document.getElementById("btn-fit").classList.toggle("active", zoomMode === "fit");
-      document.getElementById("btn-readable").classList.toggle("active", zoomMode === "large");
+      const availW = canvas.clientWidth || 920;
 
-      if (zoomMode === "fit") {{
+      let effective = zoomMode;
+      if (effective === "auto") {{
+        // Fit whole graph cleanly when all cards stay >= ~70% readable; otherwise pan cleanly at Large
+        effective = (natW <= availW * 1.52) ? "fit" : "large";
+      }}
+      document.getElementById("btn-fit").classList.toggle("active", effective === "fit");
+      document.getElementById("btn-readable").classList.toggle("active", effective === "large");
+
+      if (effective === "fit") {{
         svg.style.width = "100%";
         svg.style.minWidth = "0px";
-      }} else if (zoomMode === "large") {{
+      }} else if (effective === "large") {{
         const targetMin = currentOrient === "lr" ? Math.min(natW, {min_readable_w}) : Math.min(natW, 620);
         svg.style.width = "100%";
         svg.style.minWidth = targetMin + "px";
@@ -484,6 +588,14 @@ def render_concept_dag_html(
       el.addEventListener("mouseenter", () => showNode(id));
       el.addEventListener("click", () => showNode(id));
     }});
+    document.querySelectorAll(".edge-group").forEach(el => {{
+      const eid = el.getAttribute("data-edge");
+      el.addEventListener("click", (ev) => {{
+        ev.stopPropagation();
+        showEdge(eid);
+      }});
+    }});
+    window.addEventListener("resize", () => {{ if (zoomMode === "auto") applySizing(); }});
     applySizing();
     showNode({json.dumps(default_id)});
   </script>
