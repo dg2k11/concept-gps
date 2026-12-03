@@ -27,7 +27,14 @@ from graph_builder import (
     load_demo_graph,
     verify_source_quotes,
 )
-from ingest import canonical_youtube_url, extract_youtube_video_id, timestamp_to_seconds
+from ingest import (
+    canonical_youtube_url,
+    extract_youtube_video_id,
+    html_to_document,
+    ingest_pdf_bytes,
+    pick_source,
+    timestamp_to_seconds,
+)
 from models import ConceptGraphExtraction, ConceptNode, DiagnosticQuestion, PrereqEdge
 from viz import build_study_notes_markdown, recommended_iframe_height, render_concept_dag_html
 
@@ -238,6 +245,12 @@ def main() -> None:
         {},
     )
     assert m_add_back["base_rate_neglect"] < MASTERY_THRESHOLD
+    # An empty route reads differently when everything is known vs. when the time is too short
+    from ui_theme import route_summary_html
+
+    assert "Nothing left to study" in route_summary_html(0, 0, 19, 8, "get the big picture", nothing_left=True)
+    assert "No step fits yet" in route_summary_html(0, 0, 19, 8, "get the big picture", nothing_left=False)
+    assert "3 steps" in route_summary_html(3, 9, 19, 8, "get the big picture")
     print(
         f"[PASS] Goal helpers verified (focus trail to pre_mortem = {chain_minutes} min; "
         f"added-back child belief {m_add_back['base_rate_neglect']:.3f}, parent {m_add_back['inside_vs_outside_view']:.3f})."
@@ -286,37 +299,386 @@ def main() -> None:
     study_store.DB_PATH = orig_db
     print("[PASS] Study storage SQLite save/load/CSV export verified cleanly.")
 
-    # 10. End-to-end app flow in Streamlit's headless AppTest (landing -> sample -> goals -> study -> new doc)
+    # 10. Input routing and friendly ingest errors
+    assert pick_source("notes.pdf", "https://example.com", "some text") == ("pdf", "notes.pdf")
+    assert pick_source(None, "https://youtu.be/aircAruvnKk", "") == ("youtube", "https://www.youtube.com/watch?v=aircAruvnKk")
+    assert pick_source(None, "paulgraham.com/read.html", "") == ("url", "paulgraham.com/read.html")
+    assert pick_source(None, "", "word " * 80)[0] == "text"
+    assert pick_source(None, "", "https://youtu.be/aircAruvnKk") == ("youtube", "https://www.youtube.com/watch?v=aircAruvnKk")
+    assert pick_source(None, "two words", "")[0] is None
+    assert pick_source(None, "localhost", "")[0] is None
+    assert pick_source(None, "", "")[0] is None
+    text_pdf = _make_pdf([SAMPLE_ARTICLE_TEXT[:900], SAMPLE_ARTICLE_TEXT[900:]])
+    doc = ingest_pdf_bytes(text_pdf, "Why_Plans_Fail.pdf")
+    assert doc.full_text.startswith("[Page 1]") and doc.title == "Why Plans Fail" and doc.word_count > 150
+    for bad_bytes, expected in (
+        (_make_image_only_pdf(), "no selectable text"),
+        (_make_locked_pdf(), "password-protected"),
+        (b"this is not a pdf", "couldn't open this PDF"),
+    ):
+        try:
+            ingest_pdf_bytes(bad_bytes, "bad.pdf")
+            raise AssertionError(f"Expected a friendly error containing {expected!r}")
+        except ValueError as exc:
+            assert expected in str(exc), str(exc)
+    print("[PASS] Input routing (PDF > link > text) and friendly PDF errors verified (scanned, locked, corrupt).")
+
+    # 10b. Web pages: modern <p> articles and older essays laid out with <br> both yield readable text
+    essay_lines = "<br><br>".join(SAMPLE_ARTICLE_TEXT.replace("\n", " ").split(". "))
+    old_style = f"<html><head><title>Old Essay</title></head><body><table><tr><td><font>{essay_lines}</font></td></tr></table></body></html>"
+    modern = (
+        "<html><head><title>Modern Post</title></head><body><nav>Home About Contact</nav><article>"
+        + "".join(f"<p>{para}</p>" for para in SAMPLE_ARTICLE_TEXT.split("\n") if para.strip())
+        + "</article><footer>Copyright</footer></body></html>"
+    )
+    old_doc, modern_doc = html_to_document(old_style), html_to_document(modern)
+    assert old_doc.title == "Old Essay" and old_doc.word_count > 150 and "reference-class forecasting" in old_doc.full_text
+    assert modern_doc.title == "Modern Post" and "Copyright" not in modern_doc.full_text and modern_doc.word_count > 150
+    try:
+        html_to_document("<html><body><p>Please sign in to continue.</p></body></html>")
+        raise AssertionError("Expected a friendly error for pages with too little text")
+    except ValueError as exc:
+        assert "enough readable text" in str(exc)
+    print(f"[PASS] Web page text extraction verified (essay without <p>: {old_doc.word_count} words, article: {modern_doc.word_count} words).")
+
+    # 11. Full user journey in Streamlit's headless AppTest with the AI and network calls stubbed out
+    run_app_journey(root, text_pdf)
+
+
+def _make_pdf(pages: list[str]) -> bytes:
+    import pymupdf
+
+    doc = pymupdf.open()
+    for text in pages:
+        page = doc.new_page()
+        page.insert_textbox(pymupdf.Rect(54, 54, 558, 780), text, fontsize=11)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _make_image_only_pdf() -> bytes:
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.draw_rect(pymupdf.Rect(100, 100, 400, 300), color=(0.1, 0.2, 0.8), fill=(0.8, 0.85, 1.0))
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _make_locked_pdf() -> bytes:
+    import pymupdf
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "Secret notes about reference-class forecasting.")
+    data = doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="reader")
+    doc.close()
+    return data
+
+
+def run_app_journey(root: Path, text_pdf: bytes) -> None:
+    """Clicks through every part of the app like a real user, with Gemini and web requests stubbed."""
+    import os
+    import tempfile
+
+    import requests
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(str(root / "app.py"), default_timeout=120)
-    at.run()
-    assert not at.exception, at.exception
-    assert at.session_state["view"] == "landing"
-    assert any("sample" in b.label.lower() for b in at.button), "Landing page should offer the sample reading"
-    at.button(key="try_sample").click().run()
-    assert not at.exception, at.exception
-    assert at.session_state["view"] == "workspace"
-    assert at.slider(key="budget_minutes").value == 10
-    at.session_state["goal_key"] = "all"
-    at.run()
-    assert not at.exception, at.exception
-    assert at.slider(key="budget_minutes").value == sum(n.read_minutes for n in ext.nodes)
-    at.button(key="btn_done_inside_vs_outside_view").click().run()
-    assert not at.exception, at.exception
-    assert "inside_vs_outside_view" in at.session_state["done_ids"]
-    known_key = f"known_pills_{at.session_state['doc_seq']}"
-    at.session_state[known_key] = ["anchoring"]
-    at.run()
-    assert not at.exception, at.exception
-    assert at.session_state["self_ratings"]["anchoring"] == "Know it"
-    at.session_state["goal_key"] = "focus"
-    at.run()
-    assert not at.exception, at.exception
-    at.button(key="new_doc").click().run()
-    assert not at.exception, at.exception
-    assert at.session_state["view"] == "landing"
-    print("[PASS] End-to-end app flow verified: landing, sample, goal switch, mark done, skip known, focus, new document.")
+    import graph_builder
+    import ingest as ingest_mod
+    import study_store
+
+    calls: list[tuple[str, str]] = []
+
+    def fake_extract(source_text, api_key, model_name=None):
+        calls.append(("text", source_text))
+        demo, _ = load_demo_graph()
+        return demo, 0
+
+    def fake_extract_youtube(url, api_key, model_name=None):
+        calls.append(("youtube", url))
+        demo, _ = load_demo_graph()
+        for i, node in enumerate(demo.nodes):
+            node.source_location = f"0{i}:15"
+        return demo, 0
+
+    def fake_ingest_url(url, timeout=15):
+        calls.append(("url", url))
+        if "blocked" in url:
+            resp = requests.Response()
+            resp.status_code = 403
+            raise requests.exceptions.HTTPError("403 Client Error: Forbidden", response=resp)
+        return ingest_mod.IngestedDocument(
+            title="Web article",
+            source_type="pdf" if url.endswith(".pdf") else "url",
+            full_text=SAMPLE_ARTICLE_TEXT,
+            word_count=len(SAMPLE_ARTICLE_TEXT.split()),
+        )
+
+    saved = (graph_builder.extract_concept_graph, graph_builder.extract_concept_graph_from_youtube, ingest_mod.ingest_url)
+    saved_env = {k: os.environ.get(k) for k in ("GEMINI_API_KEY", "STUDY_GIST_ID", "STUDY_GH_TOKEN", "STUDY_WEBHOOK_URL")}
+    saved_db = study_store.DB_PATH
+    tmpdir = tempfile.TemporaryDirectory()
+    graph_builder.extract_concept_graph = fake_extract
+    graph_builder.extract_concept_graph_from_youtube = fake_extract_youtube
+    ingest_mod.ingest_url = fake_ingest_url
+    for k in saved_env:
+        os.environ.pop(k, None)
+    os.environ["GEMINI_API_KEY"] = "test-key-not-real"
+    study_store.DB_PATH = Path(tmpdir.name) / "journey.db"
+
+    def ok(at):
+        assert not at.exception, at.exception
+        return at
+
+    def texts(elements):
+        return " ".join(str(e.value) for e in elements)
+
+    def build_button(at):
+        return next(b for b in at.button if b.label == "Build my map")
+
+    def nonce(at):
+        return at.session_state["uploader_nonce"]
+
+    def new_document(at):
+        at.button(key="new_doc").click()
+        ok(at.run())
+        assert at.session_state["view"] == "landing"
+
+    try:
+        at = AppTest.from_file(str(root / "app.py"), default_timeout=120)
+        ok(at.run())
+        assert at.session_state["view"] == "landing"
+        assert len(at.file_uploader) == 1 and build_button(at) is not None
+
+        # Empty form: a clear hint instead of a link-only warning
+        build_button(at).click()
+        ok(at.run())
+        assert "Add a PDF, paste a link, or paste some text first." in texts(at.warning)
+        assert at.session_state["view"] == "landing" and not calls
+
+        # The reported bug: upload a PDF, click Build my map, get a map from the PDF
+        at.file_uploader(key=f"src_pdf_{nonce(at)}").set_value(("Why_Plans_Fail.pdf", text_pdf, "application/pdf"))
+        build_button(at).click()
+        ok(at.run())
+        assert at.session_state["view"] == "workspace", texts(at.warning) + texts(at.error)
+        assert at.session_state["source_type"] == "pdf" and at.session_state["pending_build"] is None
+        assert calls[-1][0] == "text" and calls[-1][1].startswith("[Page 1]")
+
+        # Web article link
+        new_document(at)
+        at.text_input(key=f"src_link_{nonce(at)}").input("https://example.com/essay")
+        build_button(at).click()
+        ok(at.run())
+        assert at.session_state["source_type"] == "url" and at.session_state["source_url"] == "https://example.com/essay"
+        assert "Web article" in texts(at.markdown) and "Open the original" in texts(at.markdown)
+
+        # A link straight to a PDF is labeled as a PDF and keeps its link to the original
+        new_document(at)
+        at.text_input(key=f"src_link_{nonce(at)}").input("https://example.com/paper.pdf")
+        build_button(at).click()
+        ok(at.run())
+        assert at.session_state["source_type"] == "pdf"
+        assert at.session_state["source_url"] == "https://example.com/paper.pdf"
+        assert "Open the original" in texts(at.markdown)
+
+        # YouTube link (short form) lands on the canonical watch URL with timestamp links
+        new_document(at)
+        at.text_input(key=f"src_link_{nonce(at)}").input("https://youtu.be/aircAruvnKk")
+        build_button(at).click()
+        ok(at.run())
+        assert at.session_state["source_type"] == "youtube"
+        assert at.session_state["source_url"] == "https://www.youtube.com/watch?v=aircAruvnKk"
+        assert "Watch at" in texts(at.markdown)
+
+        # Pasted text, with the reader's own title shown on the map
+        new_document(at)
+        at.text_input(key=f"src_title_{nonce(at)}").input("My compound interest notes")
+        at.text_area(key=f"src_text_{nonce(at)}").input(SAMPLE_ARTICLE_TEXT)
+        build_button(at).click()
+        ok(at.run())
+        assert at.session_state["source_type"] == "text"
+        assert at.session_state["extraction"].doc_title == "My compound interest notes"
+
+        # PDF and link together: the PDF wins
+        new_document(at)
+        at.file_uploader(key=f"src_pdf_{nonce(at)}").set_value(("Why_Plans_Fail.pdf", text_pdf, "application/pdf"))
+        at.text_input(key=f"src_link_{nonce(at)}").input("https://example.com/other")
+        build_button(at).click()
+        ok(at.run())
+        assert at.session_state["source_type"] == "pdf"
+
+        # Friendly failures keep the reader on the landing page with a clear next step
+        new_document(at)
+        at.file_uploader(key=f"src_pdf_{nonce(at)}").set_value(("scan.pdf", _make_image_only_pdf(), "application/pdf"))
+        build_button(at).click()
+        ok(at.run())
+        assert at.session_state["view"] == "landing" and at.session_state["pending_build"] is None
+        assert "no selectable text" in texts(at.error)
+        at.file_uploader(key=f"src_pdf_{nonce(at)}").set_value(None)
+        at.text_input(key=f"src_link_{nonce(at)}").input("https://blocked.example.com/page")
+        build_button(at).click()
+        ok(at.run())
+        assert "doesn't let apps read its pages" in texts(at.error)
+        at.text_input(key=f"src_link_{nonce(at)}").input("not a link")
+        build_button(at).click()
+        ok(at.run())
+        assert "doesn't look like a link" in texts(at.warning)
+
+        # An interrupted build resumes from this session's cache without calling the AI again
+        calls_before = len(calls)
+        pdf_req = {"kind": "pdf", "value": "Why_Plans_Fail.pdf", "pdf_name": "Why_Plans_Fail.pdf", "pdf_bytes": text_pdf, "title": ""}
+        at.session_state["pending_build"] = pdf_req
+        ok(at.run())
+        assert at.session_state["view"] == "workspace" and len(calls) == calls_before
+
+        # Back and forth between the landing page and the current map
+        new_document(at)
+        at.button(key="back_to_map").click()
+        ok(at.run())
+        assert at.session_state["view"] == "workspace"
+
+        # Sample reading and the full study workspace
+        new_document(at)
+        at.button(key="try_sample").click()
+        ok(at.run())
+        assert at.session_state["source_type"] == "demo" and at.slider(key="budget_minutes").value == 10
+        total = sum(n.read_minutes for n in load_demo_graph()[0].nodes)
+
+        at.session_state["goal_key"] = "all"
+        ok(at.run())
+        assert at.slider(key="budget_minutes").value == total
+        at.slider(key="budget_minutes").set_value(8)
+        ok(at.run())
+        at.button(key="use_rec_minutes").click()
+        ok(at.run())
+        assert at.slider(key="budget_minutes").value == total
+
+        at.session_state["goal_key"] = "focus"
+        ok(at.run())
+        focus_key = f"focus_target_{at.session_state['doc_seq']}"
+        assert at.selectbox(key=focus_key).value == "pre_mortem"
+        at.slider(key="budget_minutes").set_value(4)
+        ok(at.run())
+        at.button(key="use_focus_minutes").click()
+        ok(at.run())
+        assert at.slider(key="budget_minutes").value == 14
+        at.selectbox(key=focus_key).set_value("anchoring")
+        ok(at.run())
+        assert at.slider(key="budget_minutes").value == 4
+
+        # Tap-to-skip, the "probably know" inference, Keep, and Clear
+        at.session_state["goal_key"] = "big"
+        ok(at.run())
+        known_key = f"known_pills_{at.session_state['doc_seq']}"
+        at.session_state[known_key] = ["inside_vs_outside_view"]
+        ok(at.run())
+        assert "probably know" in texts(at.markdown)
+        route_keys = {b.key for b in at.button if b.key and b.key.startswith("btn_done_")}
+        assert route_keys, "Route should still have steps"
+        assert "btn_done_inside_vs_outside_view" not in route_keys, "A known idea should leave the route"
+        assert "btn_done_base_rate_neglect" not in route_keys, "A probably-known idea should leave the route"
+        at.button(key="addback_base_rate_neglect").click()
+        ok(at.run())
+        assert at.session_state["self_ratings"]["base_rate_neglect"] == "New to me"
+        assert at.session_state["self_ratings"]["inside_vs_outside_view"] == "Know it"
+        # A round trip to the landing page keeps the plan: goal, time, and ideas marked as known
+        budget_before = at.slider(key="budget_minutes").value
+        new_document(at)
+        at.button(key="back_to_map").click()
+        ok(at.run())
+        assert at.session_state[known_key] == ["inside_vs_outside_view"], at.session_state[known_key]
+        assert at.session_state["goal_key"] == "big" and at.slider(key="budget_minutes").value == budget_before
+        assert at.session_state["self_ratings"]["inside_vs_outside_view"] == "Know it"
+        at.button(key="clear_known").click()
+        ok(at.run())
+        assert at.session_state[known_key] == [] and at.session_state["added_back_ids"] == []
+
+        # Quick check: a right answer, then a wrong answer on an idea marked as known puts it back
+        radio = next(r for r in at.radio if r.key and r.key.startswith("choice_"))
+        qid = radio.key.split("_", 1)[1]
+        question = next(q for q in load_demo_graph()[0].questions if q.id == qid)
+        radio.set_value(question.options[question.correct_index])
+        ok(at.run())
+        at.button(key=f"check_{qid}").click()
+        ok(at.run())
+        assert at.session_state["quiz_answers"][qid] is True and "Correct." in texts(at.success)
+        # Mark every idea as known, so whatever question comes next is about a "known" idea
+        at.session_state[known_key] = [n.id for n in load_demo_graph()[0].nodes]
+        ok(at.run())
+        # Knowing everything gives an empty route, never a list of ideas the reader just marked as known
+        assert "Nothing left to study" in texts(at.markdown)
+        assert not [b for b in at.button if b.key and b.key.startswith("btn_done_")]
+        radio = next(r for r in at.radio if r.key and r.key.startswith("choice_"))
+        qid = radio.key.split("_", 1)[1]
+        question = next(q for q in load_demo_graph()[0].questions if q.id == qid)
+        assert question.concept_id in at.session_state[known_key]
+        radio.set_value(question.options[(question.correct_index + 1) % 4])
+        ok(at.run())
+        at.button(key=f"check_{qid}").click()
+        ok(at.run())
+        assert at.session_state["gaps_caught"] == 1 and question.concept_id not in at.session_state[known_key]
+        assert "back in your route" in texts(at.info)
+        at.button(key="reset_quiz").click()
+        ok(at.run())
+        assert at.session_state["quiz_answers"] == {}
+        at.button(key="clear_known").click()
+        ok(at.run())
+        assert at.session_state[known_key] == []
+
+        # Study step by step: done, undo, already knew, finish, keep going
+        done_keys = [b.key for b in at.button if b.key and b.key.startswith("btn_done_")]
+        assert done_keys, "Route should have steps to study"
+        first = done_keys[0].removeprefix("btn_done_")
+        at.button(key=f"btn_done_{first}").click()
+        ok(at.run())
+        assert first in at.session_state["done_ids"]
+        at.button(key=f"btn_undo_{first}").click()
+        ok(at.run())
+        assert first not in at.session_state["done_ids"]
+        at.button(key=f"btn_known_{first}").click()
+        ok(at.run())
+        assert first in at.session_state[known_key]
+        for _ in range(12):
+            remaining = [b.key for b in at.button if b.key and b.key.startswith("btn_done_")]
+            if not remaining:
+                break
+            at.button(key=remaining[0]).click()
+            ok(at.run())
+        assert "Route complete" in texts(at.markdown)
+        at.button(key="keep_going").click()
+        ok(at.run())
+        assert at.session_state["goal_key"] == "all"
+
+        # Feedback form: consent is required, then the response is saved
+        submit = next(b for b in at.button if b.label == "Submit feedback")
+        submit.click()
+        ok(at.run())
+        assert "Please check the voluntary consent box" in texts(at.error)
+        next(c for c in at.checkbox if c.label.startswith("Voluntary consent")).check()
+        next(b for b in at.button if b.label == "Submit feedback").click()
+        ok(at.run())
+        assert "Thank you" in texts(at.success)
+        saved_rows = study_store.load_all_responses(include_remote=False)
+        assert len(saved_rows) == 1 and saved_rows[0]["source_type"] == "demo"
+    finally:
+        graph_builder.extract_concept_graph, graph_builder.extract_concept_graph_from_youtube, ingest_mod.ingest_url = saved
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        study_store.DB_PATH = saved_db
+        tmpdir.cleanup()
+    print(
+        "[PASS] Full journey verified: empty form hint, PDF upload + Build, article link, PDF link, YouTube link, "
+        "pasted text with own title, PDF beats link, scanned PDF, blocked site, bad link, resume after interruption, "
+        "back to map, sample, goal and time hints, focus target, skip + probably-know + keep + clear, plan kept after "
+        "a trip to the landing page, empty route when everything is known, quick check with gap caught, "
+        "done/undo/already knew/finish/keep going, feedback consent and save."
+    )
 
 
 if __name__ == "__main__":

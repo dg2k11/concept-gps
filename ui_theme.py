@@ -302,7 +302,7 @@ def landing_preview_html() -> str:
         + node(186, 69, ["Base-Rate", "Neglect"], "route", "2")
         + node(360, 69, ["The Planning", "Fallacy"], "route", "3")
         + node(360, 176, ["The Pre-Mortem"], "later")
-        + '<text x="12" y="276" font-size="11.5" fill="#475569">Read it all</text>'
+        + '<text x="12" y="276" font-size="11.5" fill="#475569">Every idea</text>'
         '<rect x="96" y="268" width="356" height="9" rx="4.5" fill="#cbd5e1"/>'
         '<text x="512" y="276" text-anchor="end" font-size="11.5" font-weight="700" fill="#334155">19 min</text>'
         '<text x="12" y="300" font-size="11.5" font-weight="700" fill="#1d4ed8">Your route</text>'
@@ -385,7 +385,15 @@ def doc_header_html(
     )
 
 
-def route_summary_html(steps: int, route_minutes: int, all_minutes: int, all_ideas: int, goal_phrase: str) -> str:
+def route_summary_html(
+    steps: int, route_minutes: int, all_minutes: int, all_ideas: int, goal_phrase: str, nothing_left: bool = True
+) -> str:
+    if steps == 0 and not nothing_left:
+        return (
+            '<div class="cg-route"><div><div class="cg-route-big">No step fits yet</div>'
+            '<div class="cg-route-sub">Your next idea needs a little more time. Drag the time slider up.</div></div>'
+            "<div></div></div>"
+        )
     if steps == 0:
         return (
             '<div class="cg-route"><div><div class="cg-route-big">Nothing left to study</div>'
@@ -405,7 +413,7 @@ def route_summary_html(steps: int, route_minutes: int, all_minutes: int, all_ide
         f'<div><div class="cg-route-big">{steps} {step_word} &middot; {route_minutes} min</div>'
         f'<div class="cg-route-sub">to {html.escape(goal_phrase)}</div></div>'
         "<div>"
-        f'<div class="cg-bar-row"><span>Read it all (est.)</span><div class="cg-track"><div class="cg-fill-all" style="width:100%"></div></div>'
+        f'<div class="cg-bar-row"><span>Every idea (est.)</span><div class="cg-track"><div class="cg-fill-all" style="width:100%"></div></div>'
         f"<span><b>{all_minutes} min</b></span></div>"
         f'<div class="cg-bar-row"><span><b style="color:#1d4ed8">Your route</b></span><div class="cg-track">'
         f'<div class="cg-fill-route" style="width:{route_pct}%"></div></div><span><b style="color:#1d4ed8">{route_minutes} min</b></span></div>'
