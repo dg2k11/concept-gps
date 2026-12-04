@@ -13,6 +13,12 @@
 \usepackage{url}
 \setlength{\fboxsep}{0pt}
 \setlength{\fboxrule}{0.4pt}
+\renewcommand{\topfraction}{0.88}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.75}
+\setlength{\textfloatsep}{9.5pt plus 2pt minus 2pt}
+\setlength{\intextsep}{9.5pt plus 2pt minus 2pt}
 
 \graphicspath{{./}{figures/}}
 
@@ -55,7 +61,8 @@ Source-grounded notebook apps (such as NotebookLM) and static mind-mapping tools
 \caption{Comparison of ConceptGPS against existing reading workflows, AI study tools, and prerequisite relation learning (PRL) literature.}
 \label{tab:existing-solutions}
 \small
-\begin{tabular}{@{} >{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{2.8cm} @{}}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{2.9cm} @{}}
 \toprule
 Category or System & What It Provides & Where It Falls Short & ConceptGPS Advantage \\
 \midrule
@@ -73,7 +80,7 @@ ConceptGPS runs a five-stage pipeline: multimodal ingestion, source-grounded DAG
 
 \begin{figure}[htbp]
   \centering
-  \fbox{\includegraphics[width=0.44\linewidth]{fig0_architecture}}
+  \fbox{\includegraphics[width=0.90\linewidth]{fig0_architecture}}
   \caption{Five-stage ConceptGPS architecture connecting multimodal ingestion to source-grounded DAG extraction, Noisy-AND Bayesian inference, Expected Information Gain quiz selection, and Branch-and-Bound study planning.}
   \label{fig:architecture}
 \end{figure}
@@ -86,17 +93,9 @@ In about 13 to 17 seconds, ConceptGPS extracts a 9-node, 8-edge prerequisite map
 
 \begin{figure}[htbp]
   \centering
-  \fbox{\includegraphics[width=0.46\linewidth]{fig1_concept_map}}
-  \caption{Live ConceptGPS workspace after tapping \textit{The Planning Fallacy} as known: \textit{Plan your route} (goals, time slider, tap-to-skip pills, and backward ``probably know'' add-back box), \textit{Your route} time-saved comparison bars, and the interactive map with details panel.}
+  \fbox{\includegraphics[width=0.84\linewidth]{fig1_concept_map}}
+  \caption{Live ConceptGPS route and prerequisite map (\textit{Your route}) after tapping \textit{The Planning Fallacy} as known: time-saved comparison bars (top), action-coded dependency graph in \textit{Fit} view (middle), and node details showing the verified quote and backward cross-dependency prompt for \textit{Base-Rate Neglect} (bottom).}
   \label{fig:workspace}
-\end{figure}
-
-\begin{figure}[htbp]
-  \centering
-  \fbox{\includegraphics[height=0.24\linewidth]{fig2_guided_path}}\hfill
-  \fbox{\includegraphics[height=0.24\linewidth]{fig3_calibration_quiz}}
-  \caption{Live study workflow: (left) \textit{Study step by step} with Word and PDF note downloads, collapsed completed steps with Undo, expanded \textit{Up next} card, and one-click \textit{Example and source}; (right) optional EIG quick check inside \textit{Plan your route}. Feedback drawer shown in Figure~\ref{fig:feedback-drawer} (Appendix~\ref{app:survey}).}
-  \label{fig:workflow}
 \end{figure}
 
 \subsection{Core AI Methods and Design Decisions}
@@ -104,6 +103,14 @@ In about 13 to 17 seconds, ConceptGPS extracts a 9-node, 8-edge prerequisite map
 \subsubsection*{Multimodal Ingestion and Grounded Extraction (\texttt{ingest.py}, \texttt{graph\_builder.py}, \texttt{models.py})}
 
 PDFs are parsed using PyMuPDF (up to 400 pages, 120,000 words, and 50\,MB), public HTML articles are scraped with BeautifulSoup, and public YouTube links go directly to Gemini 2.5 Flash native video understanding with \texttt{thinking\_budget = 0} and \texttt{temperature = 0.2} \citep{comanici2025gemini}. In extraction benchmarks comparing three Gemini variants, \texttt{gemini-2.5-flash} (\texttt{thinking\_budget = 0}) verified 8 of 8 text quotes in 5.88 seconds, outperforming \texttt{3.1-flash-lite} (8.19 seconds, 8/8) and \texttt{3.8-flash} (\texttt{thinking\_level = "LOW"}, 34.83 seconds, 8/8). To guard against fabricated citations, extracted text quotes pass through deterministic text normalization and exact or sliding-window token-recall verification with a 0.80 threshold, while video concepts verify a valid \texttt{MM:SS} or \texttt{HH:MM:SS} timestamp paired with a spoken quote of at least five words. If the extracted graph contains any cycle, NetworkX repeatedly removes the lowest-confidence edge until the graph is acyclic.
+
+\begin{figure}[htbp]
+  \centering
+  \fbox{\includegraphics[width=0.83\linewidth]{fig2_guided_path}}\\[4pt]
+  \fbox{\includegraphics[width=0.83\linewidth]{fig3_calibration_quiz}}
+  \caption{Live calibration and study workflow: (top) \textit{Study step by step} with Word and PDF note downloads, collapsed completed step with Undo, expanded \textit{Up next} card, and one-click \textit{Example and source}; (bottom) \textit{Plan your route} showing goal weights, time budget, backward ``probably know'' add-back chips, and the highest-EIG quick check. Feedback drawer shown in Figure~\ref{fig:feedback-drawer} (Appendix~\ref{app:survey}).}
+  \label{fig:workflow}
+\end{figure}
 
 \subsubsection*{Noisy-AND Bayesian Network Mastery Tracking (\texttt{cs221\_engine.py})}
 
@@ -145,7 +152,8 @@ Table~\ref{tab:system-verification} summarizes automated unit checks, exact orac
 \caption{Automated unit checks, oracle comparisons, and live Gemini benchmarks.}
 \label{tab:system-verification}
 \small
-\begin{tabular}{@{} >{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}p{5.5cm} @{}}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{4.5cm} >{\raggedright\arraybackslash}p{5.8cm} @{}}
 \toprule
 Component & Verification Check & Observed Result \\
 \midrule
@@ -162,9 +170,9 @@ Branch-and-Bound & 30 random DAGs (6--11 nodes) against exact $2^N$ brute-force 
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.60\linewidth]{fig5_planner_benchmarks}\\[3pt]
-  \includegraphics[width=0.60\linewidth]{fig6_latency_scaling}
-  \caption{\textbf{Top:} Branch-and-Bound vs.\ Linear and Greedy baselines across 30 random DAGs (seed 221, mean and 95\% bootstrap confidence interval; $+21.2\%$ gain over Linear with $0$ violations vs.\ $10$ Linear and $89$ Greedy violations). \textbf{Bottom:} Live Gemini DAG extraction latency across models and exact $2^N$ Bayes Net inference scaling (median and min--max range over 7 runs per $N$), staying under $20$\,ms through $N=15$ ($32{,}768$ states).}
+  \includegraphics[width=0.49\linewidth]{fig5_planner_benchmarks}\hfill
+  \includegraphics[width=0.49\linewidth]{fig6_latency_scaling}
+  \caption{\textbf{Left:} Branch-and-Bound vs.\ Linear and Greedy baselines across 30 random DAGs (seed 221, mean and 95\% bootstrap confidence interval; $+21.2\%$ gain over Linear with $0$ violations vs.\ $10$ Linear and $89$ Greedy violations). \textbf{Right:} Live Gemini DAG extraction latency across models and exact $2^N$ Bayes Net inference scaling (median and min--max range over 7 runs per $N$), staying under $20$\,ms through $N=15$ ($32{,}768$ states).}
   \label{fig:algo-benchmarks}
 \end{figure}
 
@@ -193,7 +201,8 @@ User feedback during development, pilot testing, and the December 3 study direct
 \caption{Engineering and UX iterations driven by development testing, pilot runs, and live December 3 study sessions.}
 \label{tab:iterations}
 \small
-\begin{tabular}{@{} >{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}p{5.9cm} >{\raggedright\arraybackslash}p{2.5cm} @{}}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{4.1cm} >{\raggedright\arraybackslash}p{5.8cm} >{\raggedright\arraybackslash}p{3.4cm} @{}}
 \toprule
 Issue Observed in Testing or Study & Design or Engineering Change Made & Status \\
 \midrule
@@ -217,7 +226,7 @@ Table~\ref{tab:study-results} summarizes the quantitative results exported from 
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.72\linewidth]{fig7_user_study_outcomes}
+  \includegraphics[width=0.52\linewidth]{fig7_user_study_outcomes}
   \caption{Live user-study outcomes across all six sessions ($n=6$): (a) participant usual baseline time vs.\ ConceptGPS total session time on a log scale, and (b) prerequisite violations in Linear reading baselines vs.\ ConceptGPS ($0$ violations across all six sources; $54/54$ quotes verified).}
   \label{fig:user-study-outcomes}
 \end{figure}
@@ -227,7 +236,8 @@ Table~\ref{tab:study-results} summarizes the quantitative results exported from 
 \caption{Quantitative outcomes aggregated from \texttt{conceptgps\_all\_study\_responses.csv} ($n = 6$).}
 \label{tab:study-results}
 \small
-\begin{tabular}{@{} >{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{4.4cm} >{\raggedright\arraybackslash}p{5.4cm} @{}}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{4.9cm} >{\raggedright\arraybackslash}p{5.7cm} @{}}
 \toprule
 Success Metric & Logged Field or Baseline & Observed Study Result ($n = 6$) \\
 \midrule
