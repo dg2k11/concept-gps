@@ -16,9 +16,9 @@
 \renewcommand{\topfraction}{0.88}
 \renewcommand{\bottomfraction}{0.85}
 \renewcommand{\textfraction}{0.08}
-\renewcommand{\floatpagefraction}{0.75}
-\setlength{\textfloatsep}{9.5pt plus 2pt minus 2pt}
-\setlength{\intextsep}{9.5pt plus 2pt minus 2pt}
+\renewcommand{\floatpagefraction}{0.82}
+\setlength{\textfloatsep}{8.5pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8.5pt plus 2pt minus 2pt}
 
 \graphicspath{{./}{figures/}}
 
@@ -62,7 +62,7 @@ Source-grounded notebook apps (such as NotebookLM) and static mind-mapping tools
 \label{tab:existing-solutions}
 \small
 \setlength{\tabcolsep}{4.5pt}
-\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{2.9cm} @{}}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{3.5cm} >{\raggedright\arraybackslash}p{3.7cm} >{\raggedright\arraybackslash}p{2.7cm} @{}}
 \toprule
 Category or System & What It Provides & Where It Falls Short & ConceptGPS Advantage \\
 \midrule
@@ -80,7 +80,7 @@ ConceptGPS runs a five-stage pipeline: multimodal ingestion, source-grounded DAG
 
 \begin{figure}[htbp]
   \centering
-  \fbox{\includegraphics[width=0.90\linewidth]{fig0_architecture}}
+  \fbox{\includegraphics[width=0.85\linewidth]{fig0_architecture}}
   \caption{Five-stage ConceptGPS architecture connecting multimodal ingestion to source-grounded DAG extraction, Noisy-AND Bayesian inference, Expected Information Gain quiz selection, and Branch-and-Bound study planning.}
   \label{fig:architecture}
 \end{figure}
@@ -93,8 +93,8 @@ In about 13 to 17 seconds, ConceptGPS extracts a 9-node, 8-edge prerequisite map
 
 \begin{figure}[htbp]
   \centering
-  \fbox{\includegraphics[width=0.84\linewidth]{fig1_concept_map}}
-  \caption{Live ConceptGPS route and prerequisite map (\textit{Your route}) after tapping \textit{The Planning Fallacy} as known: time-saved comparison bars (top), action-coded dependency graph in \textit{Fit} view (middle), and node details showing the verified quote and backward cross-dependency prompt for \textit{Base-Rate Neglect} (bottom).}
+  \fbox{\includegraphics[width=0.81\linewidth]{fig1_concept_map}}
+  \caption{Live ConceptGPS route and prerequisite map (\textit{Your route}) after tapping \textit{The Planning Fallacy} as known: time-saved comparison bars (top), action-coded dependency graph in Top-to-Bottom \textit{Fit} view (middle), and node details showing the verified quote and backward cross-dependency prompt for \textit{Base-Rate Neglect} (bottom).}
   \label{fig:workspace}
 \end{figure}
 
@@ -170,8 +170,8 @@ Branch-and-Bound & 30 random DAGs (6--11 nodes) against exact $2^N$ brute-force 
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.49\linewidth]{fig5_planner_benchmarks}\hfill
-  \includegraphics[width=0.49\linewidth]{fig6_latency_scaling}
+  \includegraphics[width=0.45\linewidth]{fig5_planner_benchmarks}\hfill
+  \includegraphics[width=0.45\linewidth]{fig6_latency_scaling}
   \caption{\textbf{Left:} Branch-and-Bound vs.\ Linear and Greedy baselines across 30 random DAGs (seed 221, mean and 95\% bootstrap confidence interval; $+21.2\%$ gain over Linear with $0$ violations vs.\ $10$ Linear and $89$ Greedy violations). \textbf{Right:} Live Gemini DAG extraction latency across models and exact $2^N$ Bayes Net inference scaling (median and min--max range over 7 runs per $N$), staying under $20$\,ms through $N=15$ ($32{,}768$ states).}
   \label{fig:algo-benchmarks}
 \end{figure}
@@ -202,7 +202,7 @@ User feedback during development, pilot testing, and the December 3 study direct
 \label{tab:iterations}
 \small
 \setlength{\tabcolsep}{4.5pt}
-\begin{tabular}{@{} >{\raggedright\arraybackslash}p{4.1cm} >{\raggedright\arraybackslash}p{5.8cm} >{\raggedright\arraybackslash}p{3.4cm} @{}}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{3.9cm} >{\raggedright\arraybackslash}p{6.5cm} >{\raggedright\arraybackslash}p{2.9cm} @{}}
 \toprule
 Issue Observed in Testing or Study & Design or Engineering Change Made & Status \\
 \midrule
@@ -226,7 +226,7 @@ Table~\ref{tab:study-results} summarizes the quantitative results exported from 
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.52\linewidth]{fig7_user_study_outcomes}
+  \includegraphics[width=0.47\linewidth]{fig7_user_study_outcomes}
   \caption{Live user-study outcomes across all six sessions ($n=6$): (a) participant usual baseline time vs.\ ConceptGPS total session time on a log scale, and (b) prerequisite violations in Linear reading baselines vs.\ ConceptGPS ($0$ violations across all six sources; $54/54$ quotes verified).}
   \label{fig:user-study-outcomes}
 \end{figure}
@@ -374,7 +374,8 @@ All study entries were submitted under a voluntary CS194H-style informed consent
 \caption{Exact post-session participant questionnaire items in ConceptGPS (\texttt{app.py}).}
 \label{tab:survey-items}
 \small
-\begin{tabular}{@{} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{6.2cm} >{\raggedright\arraybackslash}p{3.1cm} @{}}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{3.3cm} >{\raggedright\arraybackslash}p{6.7cm} >{\raggedright\arraybackslash}p{3.1cm} @{}}
 \toprule
 Field & Exact Question Shown to Participant & Response Format \\
 \midrule
@@ -392,7 +393,7 @@ Open feedback (improve) & What felt confusing, slow, or worth improving? & Free 
 
 \begin{figure}[htbp]
   \centering
-  \fbox{\includegraphics[width=0.78\linewidth]{fig4_feedback_study}}
+  \fbox{\includegraphics[width=0.62\linewidth]{fig4_feedback_study}}
   \caption{Collapsible zero-login voluntary-consent feedback drawer rendered in the live web app.}
   \label{fig:feedback-drawer}
 \end{figure}
