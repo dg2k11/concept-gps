@@ -1,5 +1,7 @@
-\documentclass{article} % Official ICLR 2026 template formatted from Deepti Gupta's draft
+\documentclass{article} % For LaTeX2e
 \usepackage{iclr2026_conference,times}
+
+% Optional math commands from https://github.com/goodfeli/dlbook_notation.
 \input{math_commands.tex}
 
 \usepackage{amsmath,amssymb}
@@ -12,21 +14,25 @@
 \setlength{\fboxsep}{0pt}
 \setlength{\fboxrule}{0.4pt}
 
-% Camera-ready flag for Stanford CS221 submissions (displays author name):
-\iclrfinalcopy
+\graphicspath{{./}{figures/}}
 
 \title{ConceptGPS: Source-Grounded Prerequisite Concept Maps with Bayesian Mastery Tracking and Optimal Timed Study Paths}
 
-\author{
-  Deepti Gupta (\texttt{dgupta13}) \\
-  Stanford University, CS221 Autumn 2026 --- Impact Track (Solo Project) \\
-  \texttt{Code: https://github.com/dg2k11/concept-gps} \\
-  \texttt{Live App: https://conceptgps.streamlit.app/}
+\author{Deepti Gupta (\texttt{dgupta13}) \\
+Stanford University \\
+CS221 Autumn 2026, Impact Track \\
+\texttt{https://github.com/dg2k11/concept-gps} \\
+\texttt{https://conceptgps.streamlit.app/}
 }
 
+\newcommand{\fix}{\marginpar{FIX}}
+\newcommand{\new}{\marginpar{NEW}}
+
+\iclrfinalcopy
 \begin{document}
+
 \maketitle
-\lhead{Stanford CS221 Final Report --- Impact Track (Autumn 2026)}
+\lhead{Stanford CS221 Final Report (Autumn 2026)}
 
 \begin{abstract}
 Students and engineers often need to get up to speed on a 100- to 400-page PDF, a long technical article, or a 20- to 60-minute lecture video within a tight 10- to 30-minute window. Reading from start to finish spends scarce time on basics a reader already knows, while standard LLM summaries drop prerequisite dependencies and omit verifiable links back to the original page or video timestamp. ConceptGPS is a deployed web application that extracts a source-pinned prerequisite directed acyclic graph (DAG) from PDFs, web URLs, pasted text, and YouTube lectures, calibrates what the reader already knows within their time budget using a Noisy-AND Bayesian Network and Expected Information Gain (EIG) questioning, and computes an optimal, prerequisite-closed study path using Branch-and-Bound search. In automated tests, the planner matches an exact brute-force oracle on 30 of 30 random DAGs with zero prerequisite violations, verifies 8 of 8 text quotes in 5.88 seconds, and extracts 9 of 9 timestamped concepts from a 19-minute lecture in 13.18 to 16.76 seconds. Across six live user-study sessions covering PDFs, a web essay, a YouTube lecture, and pasted technical notes, ConceptGPS verified all 54 extracted concepts against source evidence (100\%), cut median total time from a 120-minute baseline to a 12-minute study plan plus 3.36 minutes of map interaction, helped all six participants spot foundational prerequisite gaps, and avoided the 14 prerequisite violations made by linear reading baselines, earning average ratings of 4.67/5 for helpfulness, 4.83/5 for clarity, and 100\% intent to use again.
@@ -53,10 +59,10 @@ Source-grounded notebook apps (such as NotebookLM) and static mind-mapping tools
 \toprule
 Category or System & What It Provides & Where It Falls Short & ConceptGPS Advantage \\
 \midrule
-Linear reading / manual outlines & Complete author order and nuance & Slow on 100--400\,p books; no adaptation to prior knowledge & Skips known ideas; preserves prerequisites \\
-Generic AI chat summaries & Instant bullet overviews of pasted text & Unverified quotes; can skip foundational concepts needed to grasp conclusions & Deterministic quote or video timestamp verification \\
-Grounded notebooks / static mind maps & Source-linked Q\&A, study guides, and hierarchical topic trees & Static map structure with no probabilistic learner state or budgeted path optimizer & Live Noisy-AND Bayes Net + EIG check + timed path \\
-Textbook / MOOC PRL \citep{wang2016using,pan2017prerequisite} & Offline prerequisite relation mining from books and transcripts & Batch academic pipelines lacking interactive calibration or deployment UX & End-to-end live web app with active diagnosis \\
+Linear reading or manual outlines & Complete author order and nuance & Slow on 100--400\,p books; no adaptation to prior knowledge & Skips known ideas; preserves prerequisites \\
+Generic AI chat summaries & Instant bullet overviews of pasted text & Unverified quotes; can skip foundational concepts needed later & Deterministic quote or timestamp verification \\
+Grounded notebooks or mind maps & Source-linked Q\&A and hierarchical topic trees & Static map structure without learner state or time optimization & Live Bayes Net, EIG check, and timed path \\
+Textbook and MOOC PRL \citep{wang2016using,pan2017prerequisite} & Offline prerequisite relation mining from books and transcripts & Batch academic pipelines without interactive calibration UX & End-to-end live web app with active diagnosis \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -67,7 +73,7 @@ ConceptGPS runs a five-stage pipeline: multimodal ingestion, source-grounded DAG
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.44\linewidth]{figures/fig0_architecture.pdf}
+  \fbox{\includegraphics[width=0.44\linewidth]{fig0_architecture}}
   \caption{Five-stage ConceptGPS architecture connecting multimodal ingestion to source-grounded DAG extraction, Noisy-AND Bayesian inference, Expected Information Gain quiz selection, and Branch-and-Bound study planning.}
   \label{fig:architecture}
 \end{figure}
@@ -80,16 +86,16 @@ In about 13 to 17 seconds, ConceptGPS extracts a 9-node, 8-edge prerequisite map
 
 \begin{figure}[htbp]
   \centering
-  \fbox{\includegraphics[width=0.46\linewidth]{figures/fig1_concept_map.png}}
+  \fbox{\includegraphics[width=0.46\linewidth]{fig1_concept_map}}
   \caption{Live ConceptGPS workspace after tapping \textit{The Planning Fallacy} as known: \textit{Plan your route} (goals, time slider, tap-to-skip pills, and backward ``probably know'' add-back box), \textit{Your route} time-saved comparison bars, and the interactive map with details panel.}
   \label{fig:workspace}
 \end{figure}
 
 \begin{figure}[htbp]
   \centering
-  \fbox{\includegraphics[height=0.24\linewidth]{figures/fig2_guided_path.png}}\hfill
-  \fbox{\includegraphics[height=0.24\linewidth]{figures/fig3_calibration_quiz.png}}
-  \caption{Live study workflow on \texttt{eddd3fb}: (left) \textit{Study step by step} with Word/PDF note downloads, collapsed completed steps with Undo, expanded \textit{Up next} card, and one-click \textit{Example and source}; (right) optional EIG quick check inside \textit{Plan your route}. Feedback drawer shown in Figure~\ref{fig:feedback-drawer} (Appendix~\ref{app:survey}).}
+  \fbox{\includegraphics[height=0.24\linewidth]{fig2_guided_path}}\hfill
+  \fbox{\includegraphics[height=0.24\linewidth]{fig3_calibration_quiz}}
+  \caption{Live study workflow: (left) \textit{Study step by step} with Word and PDF note downloads, collapsed completed steps with Undo, expanded \textit{Up next} card, and one-click \textit{Example and source}; (right) optional EIG quick check inside \textit{Plan your route}. Feedback drawer shown in Figure~\ref{fig:feedback-drawer} (Appendix~\ref{app:survey}).}
   \label{fig:workflow}
 \end{figure}
 
@@ -145,7 +151,7 @@ Component & Verification Check & Observed Result \\
 \midrule
 DAG Extraction (Text) & \texttt{gemini-2.5-flash} (\texttt{thinking\_budget=0}) vs.\ \texttt{3.1-flash-lite} and \texttt{3.8-flash} (\texttt{LOW}) & 5.88\,s (8/8 quotes verified) vs.\ 8.19\,s (8/8) and 34.83\,s (8/8) \\
 DAG Extraction (Video) & Live 19-minute 3Blue1Brown lecture (\texttt{aircAruvnKk}) & 13.18--16.76\,s; 9 nodes, 8 edges, 7--8 MCQs, 9/9 timestamps verified \\
-Quote \& Cycle Guards & Hallucinated quote test and artificial cycle insertion & Fake quote rejected (\texttt{verified = False}); weakest cycle edge removed \\
+Quote and Cycle Guards & Hallucinated quote test and artificial cycle insertion & Fake quote rejected (\texttt{verified = False}); weakest cycle edge removed \\
 Bayes Net Updates & Forward root rating test; backward failing vs.\ passing child MCQ & Forward: 0.090 vs.\ 0.599 (min all-known 0.999); Backward: $0.252 < 0.315 < 0.446$ \\
 Probably-Known Direction & 1,030 single taps and 1,030 right answers on 120 random DAGs (6--11 nodes) & 0 later ideas marked known; 80.5\% of direct prerequisites inferred \\
 Active EIG Selector & Sample 8-node DAG under \textit{Get the big picture fast} weights & Top pick \texttt{q1}: 0.8512 weighted bits, clarifying 5 connected concepts \\
@@ -156,9 +162,9 @@ Branch-and-Bound & 30 random DAGs (6--11 nodes) against exact $2^N$ brute-force 
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.60\linewidth]{figures/fig5_planner_benchmarks.pdf}\\[3pt]
-  \includegraphics[width=0.60\linewidth]{figures/fig6_latency_scaling.pdf}
-  \caption{\textbf{Top:} Branch-and-Bound vs.\ Linear and Greedy baselines across $n=30$ random DAGs (\texttt{seed=221}, mean $\pm$ 95\% bootstrap CI; $+21.2\%$ gain over Linear with $0$ violations vs.\ $10$ Linear and $89$ Greedy violations). \textbf{Bottom:} Live Gemini DAG extraction latency across models and exact $2^N$ Bayes Net inference scaling (median and min--max range over 7 runs per $N$), staying under $20$\,ms through $N=15$ ($32{,}768$ states).}
+  \includegraphics[width=0.60\linewidth]{fig5_planner_benchmarks}\\[3pt]
+  \includegraphics[width=0.60\linewidth]{fig6_latency_scaling}
+  \caption{\textbf{Top:} Branch-and-Bound vs.\ Linear and Greedy baselines across 30 random DAGs (seed 221, mean and 95\% bootstrap confidence interval; $+21.2\%$ gain over Linear with $0$ violations vs.\ $10$ Linear and $89$ Greedy violations). \textbf{Bottom:} Live Gemini DAG extraction latency across models and exact $2^N$ Bayes Net inference scaling (median and min--max range over 7 runs per $N$), staying under $20$\,ms through $N=15$ ($32{,}768$ states).}
   \label{fig:algo-benchmarks}
 \end{figure}
 
@@ -180,7 +186,7 @@ Second, two participants noticed horizontal clipping on wider maps. Marcus repor
 
 \subsection{Design Iterations Driven by Development and Study Feedback}
 
-User feedback during development, pilot testing, and the December 3 study directly drove ten product and engineering improvements (Table~\ref{tab:iterations}). Early development testers flagged four major usability issues: YouTube links were unsupported, the map flowchart was too small to read comfortably, switching goals and time budgets produced identical routes, and reading explanations required expanding collapsed sections with small fonts, duplicated text, and only Markdown downloads. In response, I enlarged the flowchart, wired goal weights and time budgets directly into live Branch-and-Bound recomputation (\texttt{59fc050}), consolidated explanations into a single \textit{Study step by step} flow with larger typography and deduplicated cards (\texttt{02b47de}, \texttt{d704fb5}), and added both Word (\texttt{.docx}) and PDF exports (\texttt{fac3209}). Pilot testing also led me to move Gemini API key lookup strictly into server secrets (\texttt{be8421f}), raise limits to 500 hours and 400-page PDFs (\texttt{444defa}), add YouTube native video parsing (\texttt{21cc13d}), replace technical \textit{Expected Gain} wording with plain-English time-saved bars and labels (\texttt{c49e3d9}, \texttt{73520ec}), move the admin feedback table behind \texttt{?admin=1} (\texttt{605e7ce}), replace red \textit{Start here ($<40\%$)} labels with action-based Blue/Green/Gray node states (\texttt{0ae4d03}, \texttt{901178c}), and streamline the consent notice (\texttt{eddd3fb}).
+User feedback during development, pilot testing, and the December 3 study directly drove ten product and engineering improvements (Table~\ref{tab:iterations}). Early development testers flagged four main issues: YouTube links were unsupported, the map flowchart was too small to read comfortably, switching goals and time budgets produced identical routes, and reading explanations required expanding collapsed sections with small fonts, duplicated text, and only Markdown downloads. In response, I enlarged the flowchart, wired goal weights and time budgets directly into live Branch-and-Bound recomputation, consolidated explanations into a single \textit{Study step by step} flow with larger typography and deduplicated cards, and added both Word (\texttt{.docx}) and PDF exports. Pilot testing also led me to move Gemini API key lookup strictly into server secrets, raise limits to 500 hours and 400-page PDFs, add YouTube native video parsing, replace technical \textit{Expected Gain} wording with plain-English time-saved bars and labels, move the admin feedback table behind \texttt{?admin=1}, replace red \textit{Start here} labels with action-based Blue, Green, and Gray node states, and simplify the consent notice.
 
 \begin{table}[htbp]
 \centering
@@ -189,13 +195,13 @@ User feedback during development, pilot testing, and the December 3 study direct
 \small
 \begin{tabular}{@{} >{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}p{5.9cm} >{\raggedright\arraybackslash}p{2.5cm} @{}}
 \toprule
-Issue Observed in Development / Pilot / Study & Design or Engineering Change Made & Commit / Status \\
+Issue Observed in Testing or Study & Design or Engineering Change Made & Status \\
 \midrule
 Deployed app asked participants for a Gemini API key & Moved key lookup strictly to server Secrets; zero-key UX & \texttt{be8421f} \\
-180-min feedback cap and PDF limit blocked 15+ h books & Added Minutes/Hours selector (up to 500\,h) \& 400-p PDFs (50\,MB) & \texttt{444defa} \\
-YouTube URLs failed HTML article scraping & Added URL detector routed to native Gemini video parsing \& \texttt{MM:SS} links & \texttt{21cc13d} \\
+180-min feedback cap and PDF limit blocked 15+ h books & Added Minutes/Hours selector (up to 500\,h) and 400-p PDFs (50\,MB) & \texttt{444defa} \\
+YouTube URLs failed HTML article scraping & Added URL detector routed to native Gemini video parsing and \texttt{MM:SS} links & \texttt{21cc13d} \\
 Metric ``Expected Gain'' and map states confused non-CS readers & Replaced with plain-English time-saved bars, tooltips, and labels & \texttt{c49e3d9}, \texttt{73520ec} \\
-Feedback dashboard was visible to participants with default code & Moved dashboard off main UI behind private \texttt{?admin=1} + \texttt{ADMIN\_CODE} & \texttt{605e7ce} \\
+Feedback dashboard was visible to participants with default code & Moved dashboard off main UI behind private \texttt{?admin=1} and \texttt{ADMIN\_CODE} & \texttt{605e7ce} \\
 Red ``Start here ($<40\%$)'' looked like an instruction to jump ahead & Replaced with Blue (\texttt{\#1..}) \textit{Your route}, Green \textit{Known}, Gray \textit{Not in this route} & \texttt{0ae4d03}, \texttt{901178c} \\
 Goal and time-budget selectors appeared non-functional & Connected goal weights and budget selector directly to live B\&B recomputation & \texttt{59fc050} \\
 Map too small; explanations duplicated with small font & Enlarged flowchart, unified \textit{Study step by step} flow, bigger type, deduplicated cards & \texttt{02b47de}, \texttt{d704fb5}, \texttt{fac3209} \\
@@ -211,8 +217,8 @@ Table~\ref{tab:study-results} summarizes the quantitative results exported from 
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.72\linewidth]{figures/fig7_user_study_outcomes.pdf}
-  \caption{Live user-study outcomes across all six sessions (\texttt{n=6}): (a) participant usual baseline time vs.\ ConceptGPS total session time (log scale), and (b) prerequisite violations in Linear reading baselines vs.\ ConceptGPS ($0$ violations across all six sources; $54/54$ quotes verified).}
+  \includegraphics[width=0.72\linewidth]{fig7_user_study_outcomes}
+  \caption{Live user-study outcomes across all six sessions ($n=6$): (a) participant usual baseline time vs.\ ConceptGPS total session time on a log scale, and (b) prerequisite violations in Linear reading baselines vs.\ ConceptGPS ($0$ violations across all six sources; $54/54$ quotes verified).}
   \label{fig:user-study-outcomes}
 \end{figure}
 
@@ -223,14 +229,14 @@ Table~\ref{tab:study-results} summarizes the quantitative results exported from 
 \small
 \begin{tabular}{@{} >{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{4.4cm} >{\raggedright\arraybackslash}p{5.4cm} @{}}
 \toprule
-Success Metric & Instrument Field / Baseline & Observed Study Result ($n = 6$) \\
+Success Metric & Logged Field or Baseline & Observed Study Result ($n = 6$) \\
 \midrule
-Study cohort \& source mix & \texttt{n} participants; \texttt{source\_type} & 6 consenting external users: 3 PDF (50.0\%), 1 Web URL (16.7\%), 1 YouTube (16.7\%), 1 Text (16.7\%) \\
-Time saved (primary value metric) & \texttt{baseline\_usual\_minutes} vs.\ \texttt{elapsed\_seconds} \& \texttt{path\_minutes} & Baseline median \textbf{120.0\,min} (mean 3,072.5\,min incl.\ 300\,h book; 87.0\,min across other 5) vs.\ \textbf{3.36\,min} median app exploration (201.5\,s) + \textbf{12.0\,min} median study plan; median net saving: \textbf{96.25\,min (80.2\%)} \\
-Foundational gaps caught & \texttt{found\_prereq\_gap}, \texttt{mastered\_after\_\allowbreak calibration}, \texttt{quiz\_answered}, \texttt{overconfident\_\allowbreak gaps\_caught} & \textbf{6/6 (100\%)} reported discovering a prerequisite gap; 1/6 marked known nodes (\texttt{mastered\_after\_\allowbreak calibration = 2} for StatsCat); 0/6 took the optional quick check (\texttt{overconfident\_\allowbreak gaps\_caught = 0}) \\
-Expected gain \& prerequisite safety & \texttt{path\_expected\_gain} vs.\ \texttt{linear\_baseline\_gain} \& \texttt{greedy\_prereq\_\allowbreak violations} & Total gain \textbf{19.382 vs.\ 18.886} (+2.6\%; mean 3.230 vs.\ 3.148; up to +15.3\% on YouTube \& Text), with \textbf{0 prerequisite violations} vs.\ \textbf{14 violations} in linear/greedy baselines (mean 2.33/doc, range 1--4) \\
-Grounding reliability & \texttt{quotes\_verified} / \texttt{n\_concepts} & \textbf{54/54 concepts verified (100.0\%)} across 46 prerequisite edges (mean 9.0 concepts, 7.67 edges/doc) \\
-Perceived usefulness \& reuse & \texttt{helpfulness\_rating}, \texttt{clarity\_rating}, \texttt{would\_use\_again} & Helpfulness \textbf{4.67/5.0} (median 5.0), Clarity \textbf{4.83/5.0} (median 5.0), Repeat-use intent \textbf{6/6 (100\%)} \\
+Cohort and sources & \texttt{n} participants; \texttt{source\_type} & 6 external users: 3 PDF, 1 Web URL, 1 YouTube lecture, 1 pasted Text \\
+Time saved & \texttt{baseline\_usual\_minutes} vs.\ \texttt{elapsed\_seconds} and \texttt{path\_minutes} & Median 120.0\,min baseline (mean 3,072.5\,min including 300\,h book; 87.0\,min across the other 5) vs.\ 3.36\,min app use plus 12.0\,min study plan; median net saving 96.25\,min (80.2\%) \\
+Prerequisite gaps & \texttt{found\_prereq\_gap}, \texttt{mastered\_after\_\allowbreak calibration}, \texttt{quiz\_answered} & 6/6 reported finding a prerequisite gap; 1/6 tapped known nodes (StatsCat, 2 nodes); 0/6 opened the optional quick check \\
+Learning gain and safety & \texttt{path\_expected\_gain} vs.\ \texttt{linear\_baseline\_gain} and \texttt{greedy\_prereq\_\allowbreak violations} & Total gain 19.382 vs.\ 18.886 (+2.6\%; up to +15.3\% on YouTube and Text), with 0 violations vs.\ 14 baseline violations (1--4 per doc) \\
+Grounding rate & \texttt{quotes\_verified} / \texttt{n\_concepts} & 54/54 concepts verified (100\%) across 46 prerequisite edges (mean 9.0 nodes, 7.67 edges per doc) \\
+Ratings and reuse & \texttt{helpfulness\_rating}, \texttt{clarity\_rating}, \texttt{would\_use\_again} & Helpfulness 4.67/5.0 (median 5.0), Clarity 4.83/5.0 (median 5.0), Repeat-use intent 6/6 (100\%) \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -245,13 +251,9 @@ Every extracted concept across all six user-chosen sources passed verification (
 
 The live study showed that source-grounded prerequisite maps paired with prerequisite-closed timed planning work well in practice. Participants trusted the generated routes because every concept linked back to a verbatim quote or clickable \texttt{MM:SS} video timestamp, and seeing concepts arranged by dependency order helped all six testers identify foundational gaps even without manual calibration.
 
-Testing with external users also highlighted four practical limitations:
-\begin{enumerate}
-  \item \textbf{Optional quiz visibility:} Because the diagnostic quick check sat inside an optional expander under \textit{Plan your route}, zero of six participants tried it, leaving \texttt{overconfident\_gaps\_caught} unexercised during open exploration. Surfacing a single high-EIG warm-up question automatically when a map loads would make backward gap checking effortless to try.
-  \item \textbf{Map zoom vs.\ readability:} Enlarging the flowchart solved earlier font-size complaints, yet caused horizontal clipping past step 4 on wide graphs until users panned or clicked \textit{Fit} (noted by Marcus and Chloe). Defaulting to always-\textit{Fit} on initial render would preserve readability while showing the full graph at once.
-  \item \textbf{Ingestion boundaries:} PyMuPDF cannot read image-only scanned PDFs without an OCR layer, and BeautifulSoup cannot access login-gated or paywalled pages, requiring users on restricted sources to paste text manually.
-  \item \textbf{Self-reported baseline noise and single-level map size:} \texttt{baseline\_usual\_minutes} relies on self-estimates (producing a 300-hour book estimate alongside 15- to 120-minute article and paper estimates), and summarizing a 400-page book into 8 to 15 top-level concepts omits finer detail. Adding OCR fallback for scanned PDFs, double-clickable hierarchical sub-graphs per concept, and related next-topic suggestions (as requested by StatsCat and Tessa) are natural directions for future work.
-\end{enumerate}
+Testing with external users also highlighted four practical limitations. First, because the diagnostic quick check sat inside an optional expander under \textit{Plan your route}, zero of six participants tried it, leaving overconfident gap catching unexercised during open exploration; surfacing a single high-EIG warm-up question automatically when a map loads would make backward gap checking effortless to try. Second, enlarging the flowchart solved earlier font-size complaints, yet caused horizontal clipping past step 4 on wide graphs until users panned or clicked \textit{Fit} (noted by Marcus and Chloe), so defaulting to always-\textit{Fit} on initial render would preserve readability while showing the full graph at once.
+
+Third, PyMuPDF cannot read image-only scanned PDFs without an OCR layer, and BeautifulSoup cannot access login-gated or paywalled pages, requiring users on restricted sources to paste text manually. Fourth, self-reported baseline times vary widely in precision (producing a 300-hour book estimate alongside 15- to 120-minute article and paper estimates), and summarizing a 400-page book into 8 to 15 top-level concepts omits finer detail. Adding OCR fallback for scanned PDFs, double-clickable hierarchical sub-graphs per concept, and related next-topic suggestions (as requested by StatsCat and Tessa) are natural directions for future work.
 
 \section{Ethical Considerations}
 
@@ -265,24 +267,97 @@ Third, optimizing a study path for a short time budget intentionally omits mater
 
 \section{Code, Live System, and Data}
 
-\begin{itemize}
-  \item \textbf{Public GitHub Repository:} \url{https://github.com/dg2k11/concept-gps} (owner \texttt{dg2k11}; 4,930 lines across 10 Python files: 4,124 lines across 9 app modules and 806 lines in \texttt{test\_engine.py}, with \texttt{README.md} setup instructions, verification suite, and per-file AI/human authorship breakdown).
-  \item \textbf{Live Deployed Application:} \url{https://conceptgps.streamlit.app/} (publicly accessible with no login or API key required).
-  \item \textbf{Study Data \& Sample Fixture:} Anonymized study responses \texttt{conceptgps\_all\_study\_responses.csv} (\url{https://drive.google.com/file/d/12K6UkXdLKLp9iDSBIAYNDV7bnigDSHwq/view?usp=drive_link}; 6 consenting sessions with zero uploaded document text or PII) alongside the built-in sample article fixture in \texttt{graph\_builder.py}.
-\end{itemize}
+The complete codebase is available on GitHub at \url{https://github.com/dg2k11/concept-gps} (4,870 lines across 10 Python files: 4,068 lines across 9 application modules and 802 lines in \texttt{test\_engine.py}, together with \texttt{README.md} setup instructions, test verification commands, and the per-file authorship breakdown). The live web application is deployed with no login or API key required at \url{https://conceptgps.streamlit.app/}. Anonymized study responses from all six consenting participants (without uploaded document text or PII) are archived in \texttt{conceptgps\_all\_study\_responses.csv} (\url{https://drive.google.com/file/d/12K6UkXdLKLp9iDSBIAYNDV7bnigDSHwq/view?usp=drive_link}), alongside the deterministic built-in sample article fixture in \texttt{graph\_builder.py}.
 
-\section*{Authorship Statement}
+\subsubsection*{Author Contributions}
 
-I am the sole student author of this project (Deepti Gupta, \texttt{dgupta13}). I defined the project scope, directed the system architecture, integrated and deployed the live Streamlit application, iterated on the product based on tester feedback, ran all live user-study sessions, analyzed the quantitative results, recorded the 5-minute demonstration video, and wrote this report. AI coding assistance used during implementation is documented per file in \texttt{README.md} and detailed in Appendix~\ref{app:ai-disclosure}.
+I am the sole student author of this project (Deepti Gupta, \texttt{dgupta13}). I defined the project scope, directed the system architecture, integrated and deployed the live Streamlit application, iterated on the product based on tester feedback, ran all live user-study sessions, analyzed the quantitative results, recorded the demonstration video, and wrote this report. AI coding assistance used during implementation is documented per file in \texttt{README.md} and summarized in Appendix~\ref{app:ai-disclosure}.
 
-\bibliography{references}
-\bibliographystyle{iclr2026_conference}
+\subsubsection*{Acknowledgments}
+
+I thank the six external volunteers (Amy, Marcus, Raj, Chloe, StatsCat, and Tessa) for testing the live application on their own documents and sharing detailed feedback.
+
+\begin{thebibliography}{10}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Comanici et~al.(2025)Comanici, Bieber, Schaekermann, Pasupat,
+  Sachdeva, Dhillon, Blistein, Ram, Zhang, Rosen, et~al.]{comanici2025gemini}
+Gheorghe Comanici, Eric Bieber, Mike Schaekermann, Ice Pasupat, Noveen
+  Sachdeva, Inderjit Dhillon, Marcel Blistein, Ori Ram, Dan Zhang, Evan Rosen,
+  et~al.
+\newblock Gemini 2.5: Pushing the frontier with advanced reasoning,
+  multimodality, long context, and next generation agentic capabilities.
+\newblock \emph{arXiv preprint arXiv:2507.06261}, 2025.
+\newblock URL \url{https://arxiv.org/abs/2507.06261}.
+
+\bibitem[Corbett \& Anderson(1995)Corbett and Anderson]{corbett1995knowledge}
+Albert~T. Corbett and John~R. Anderson.
+\newblock Knowledge tracing: Modeling the acquisition of procedural knowledge.
+\newblock \emph{User Modeling and User-Adapted Interaction}, 4\penalty0
+  (4):\penalty0 253--278, 1995.
+
+\bibitem[Land \& Doig(1960)Land and Doig]{land1960automatic}
+A.~H. Land and A.~G. Doig.
+\newblock An automatic method of solving discrete programming problems.
+\newblock \emph{Econometrica}, 28\penalty0 (3):\penalty0 497--520, 1960.
+
+\bibitem[Lindley(1956)]{lindley1956measure}
+Dennis~V. Lindley.
+\newblock On a measure of the information provided by an experiment.
+\newblock \emph{The Annals of Mathematical Statistics}, 27\penalty0
+  (4):\penalty0 986--1005, 1956.
+
+\bibitem[MacKay(1992)]{mackay1992information}
+David J.~C. MacKay.
+\newblock Information-based objective functions for active data selection.
+\newblock \emph{Neural Computation}, 4\penalty0 (4):\penalty0 590--604, 1992.
+
+\bibitem[Novak \& Ca{\~n}as(2008)Novak and Ca{\~n}as]{novak2008theory}
+Joseph~D. Novak and Alberto~J. Ca{\~n}as.
+\newblock The theory underlying concept maps and how to construct and use them.
+\newblock Technical Report IHMC CmapTools 2006-01 Rev 01-2008, Florida
+  Institute for Human and Machine Cognition (IHMC), 2008.
+\newblock URL
+  \url{https://cmap.ihmc.us/docs/pdf/TheoryUnderlyingConceptMaps.pdf}.
+
+\bibitem[Pan et~al.(2017)Pan, Li, Li, and Tang]{pan2017prerequisite}
+Liangming Pan, Chengjiang Li, Juanzi Li, and Jie Tang.
+\newblock Prerequisite relation learning for concepts in {MOOCs}.
+\newblock In \emph{Proceedings of the 55th Annual Meeting of the Association
+  for Computational Linguistics (ACL)}, pp.\  1447--1456, 2017.
+
+\bibitem[Pearl(1988)]{pearl1988probabilistic}
+Judea Pearl.
+\newblock \emph{Probabilistic Reasoning in Intelligent Systems: Networks of
+  Plausible Inference}.
+\newblock Morgan Kaufmann, San Mateo, CA, 1988.
+
+\bibitem[{Stanford CS194H Course Staff}(2016)]{stanford_cs194h_consent}
+{Stanford CS194H Course Staff}.
+\newblock {CS194H} informed consent form template.
+\newblock
+  \url{https://hci.stanford.edu/courses/cs194h/2016/wi/assignments/consent-form.html},
+  2016.
+
+\bibitem[Wang et~al.(2016)Wang, II, Wu, Williams, Liang, Pursel, and
+  Giles]{wang2016using}
+Shuting Wang, Alexander G.~Ororbia II, Zhaohui Wu, Kyle Williams, Chen Liang,
+  Bart Pursel, and C.~Lee Giles.
+\newblock Using prerequisites to extract concept maps from textbooks.
+\newblock In \emph{Proceedings of the 25th ACM International Conference on
+  Information and Knowledge Management (CIKM)}, pp.\  317--326, 2016.
+
+\end{thebibliography}
 
 \appendix
 \section{Study Consent Text and Post-Session Survey}
 \label{app:survey}
 
-All study entries were submitted under a voluntary CS194H-style informed consent notice \citep{stanford_cs194h_consent} embedded in the collapsible feedback drawer, confirming that no login, account, or uploaded document text is stored and that participation is voluntary (the live checkbox reads \textit{``Voluntary consent: I agree to share my anonymized interaction metrics and feedback to help improve ConceptGPS. I can stop anytime.''}; Amy saw the initial wording referring to a Stanford CS221 class project prior to \texttt{eddd3fb}). Session telemetry records \texttt{source\_type} automatically, while Table~\ref{tab:survey-items} lists the exact participant-facing items shown in Figure~\ref{fig:feedback-drawer}.
+All study entries were submitted under a voluntary CS194H-style informed consent notice \citep{stanford_cs194h_consent} embedded in the collapsible feedback drawer, confirming that no login, account, or uploaded document text is stored and that participation is voluntary (the live checkbox reads \textit{``Voluntary consent: I agree to share my anonymized interaction metrics and feedback to help improve ConceptGPS. I can stop anytime.''}; early testing used an initial notice referring to a Stanford CS221 class project before I simplified the wording). Session telemetry records \texttt{source\_type} automatically, while Table~\ref{tab:survey-items} lists the exact participant-facing items shown in Figure~\ref{fig:feedback-drawer}.
 
 \begin{table}[htbp]
 \centering
@@ -307,15 +382,15 @@ Open feedback (improve) & What felt confusing, slow, or worth improving? & Free 
 
 \begin{figure}[htbp]
   \centering
-  \fbox{\includegraphics[width=0.78\linewidth]{figures/fig4_feedback_study.png}}
-  \caption{Collapsible zero-login voluntary-consent feedback drawer rendered in live deploy (\texttt{eddd3fb}).}
+  \fbox{\includegraphics[width=0.78\linewidth]{fig4_feedback_study}}
+  \caption{Collapsible zero-login voluntary-consent feedback drawer rendered in the live web app.}
   \label{fig:feedback-drawer}
 \end{figure}
 
 \section{AI-Use Disclosure Statement}
 \label{app:ai-disclosure}
 
-Following Stanford CS221 Impact Track policy, AI tools assisted during development and formatting while I directed the architecture, integrated the system, ran the live user study, analyzed the results, and wrote the report prose. During ideation, AI helped me explore and scope the ConceptGPS system architecture. For code, unrestricted Impact-track AI coding assistance helped build the modules across all 10 Python files, itemized per file in \texttt{README.md}. For writing, AI assisted with ICLR 2026 LaTeX formatting, BibTeX validation, and structural editing, while I reviewed and wrote all narrative text in my own words.
+Following Stanford CS221 Impact Track policy, AI tools assisted during development and formatting while I directed the architecture, integrated the system, ran the live user study, analyzed the results, and wrote the report prose. During ideation, AI helped me explore and scope the ConceptGPS system architecture. For code, unrestricted Impact-track AI coding assistance helped build the modules across all 10 Python files (4,870 lines total), itemized per file in \texttt{README.md}. For writing, AI assisted with ICLR 2026 LaTeX formatting, BibTeX validation, and editing support, while I reviewed and wrote the narrative text.
 
 For data, zero synthetic user-study responses were included in the study cohort; all six evaluation rows in \texttt{conceptgps\_all\_study\_responses.csv} came from consenting human participants alongside the deterministic sample article fixture in \texttt{graph\_builder.py}. For experiments, AI helped script local unit and oracle checks (\texttt{test\_engine.py}) and live Gemini API latency and grounding benchmarks that I executed and verified against the repository. For analysis, Python scripts aggregated summary statistics from the anonymized CSV export, and I performed all interpretation of user feedback and system limitations.
 
